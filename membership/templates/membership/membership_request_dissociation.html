@@ -8,6 +8,15 @@
 </p>
 <form method="POST">{% csrf_token %}
 {{ form.as_p }}
+{% if not paid_period_end %}
+<p>
+  {% if has_unpaid_bills %}
+    {% trans "Dissociation can't wait for the end of the paid period, because the member has unpaid bills." %}
+  {% else %}
+    {% trans "Dissociation can't wait for the end of the paid period, because the member has no current billing cycle." %}
+  {% endif %}
+</p>
+{% endif %}
 <p>
   <input id="submit_button" type="submit" value="{% trans "Move member to dissociation requested state" %}" />
 </p>
