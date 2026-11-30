@@ -378,6 +378,17 @@ li.list_item {
     border-bottom: 1px solid silver;
 }
 
+/* dissociation requested, but waiting for the end of the paid period */
+li.list_item.dissociation_pending,
+li.list_item.dissociation_pending a {
+    color: #888;
+}
+
+span.dissociation_pending_until {
+    color: #888;
+    font-style: italic;
+}
+
 li.list_item span.member_id, li.list_header span.member_id {
     display: inline-block;
     width: 5em;

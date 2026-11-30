@@ -48,6 +48,9 @@
   {% endif %}
 
   {% if membership.status == "S" %}
+    {% if membership.dissociation_pending %}
+      <span class="dissociation_pending_until">{% trans "Requests dissociation on" %} {{ membership.dissociation_pending_until|date:"j.n.Y" }}</span>
+    {% endif %}
     <a href="{% url "membership_cancel_dissociation_request" membership.id %}">{% trans "Cancel dissociation request" %}</a>
   {% endif %}
 {% endif %}
@@ -55,7 +58,9 @@
 
 {% if perms.membership.dissociate_members %}
   {% if membership.status == "A" or membership.status == "S" %}
+    {% if not membership.dissociation_pending %}
     <a href="{% url "membership_dissociate" membership.id %}">{% trans "Dissociate" %}</a>
+    {% endif %}
   {% endif %}
 {% endif %}
 
