@@ -105,6 +105,13 @@ BILL_DAYS_TO_DUE = int(get_required('BILL_DAYS_TO_DUE'))
 # Send reminders how many days after previous due date?
 REMINDER_GRACE_DAYS = int(get_required('REMINDER_GRACE_DAYS'))
 ENABLE_REMINDERS = config.get('ENABLE_REMINDERS', False)
+
+# A member whose dissociation waits for the end of the paid period is reminded
+# of it by email this many days before that day. 0: not reminded.
+DISSOCIATION_REMINDER_DAYS = int(config.get('DISSOCIATION_REMINDER_DAYS', 45))
+# Only a dissociation requested more than this many days before the end of the
+# paid period is reminded of: the member may have forgotten it by then.
+DISSOCIATION_REMINDER_MIN_WAIT_DAYS = int(config.get('DISSOCIATION_REMINDER_MIN_WAIT_DAYS', 120))
 BILL_ATTACH_PDF = config.get('BILL_ATTACH_PDF', True)
 # If set, a copy of reminders is sent to account@domain
 UNIX_EMAIL_DOMAIN = config.get('UNIX_EMAIL_DOMAIN', None)

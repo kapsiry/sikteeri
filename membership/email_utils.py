@@ -29,6 +29,22 @@ def unix_email(membership):
     return None
 
 
+def billing_copies():
+    """The bcc list and the headers that copy an email about billing to
+    BILLING_CC_EMAIL, when that is set."""
+    if not settings.BILLING_CC_EMAIL:
+        return [], {}
+    return [settings.BILLING_CC_EMAIL], {'CC': settings.BILLING_CC_EMAIL}
+
+
+def billing_message(subject, body, to):
+    """An email to a member from the billing address. A copy goes to
+    BILLING_CC_EMAIL like of bills, so that the people who answer members
+    see what members have been told."""
+    copies, headers = billing_copies()
+    return EmailMessage(subject, body, settings.BILLING_FROM_EMAIL, to, copies, headers=headers)
+
+
 # Signal handlers
 def bill_sender(sender, instance=None, **kwargs):
     membership = instance.billingcycle.membership
