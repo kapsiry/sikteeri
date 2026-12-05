@@ -416,9 +416,10 @@ class Membership(models.Model):
         if self.status not in list(MEMBER_STATUS_DICT.keys()):
             raise ValidationError("Illegal member status '%s'" % self.status)
         if self.status != STATUS_DELETED:
+            # A supporting member is a person or an organization
             if self.type == 'O' and self.person:
                 raise ValidationError("Organization may not have a person contact.")
-            if self.type != 'O' and self.organization:
+            if self.type not in ('O', 'S') and self.organization:
                 raise ValidationError("Non-organization may not have an organization contact.")
 
             if self.person and self.organization:
@@ -1025,6 +1026,7 @@ class Bill(models.Model):
             return render_to_string('membership/bill.txt', {
                 'membership_type' : MEMBER_TYPES_DICT[membership.type],
                 'membership_type_raw' : membership.type,
+                'is_organization': membership.organization is not None,
                 'bill_id': self.id,
                 'member_id': membership.id,
                 'member_name': membership.name(),
@@ -1059,6 +1061,7 @@ class Bill(models.Model):
             return render_to_string('membership/reminder.txt', {
                 'membership_type' : MEMBER_TYPES_DICT[membership.type],
                 'membership_type_raw' : membership.type,
+                'is_organization': membership.organization is not None,
                 'bill_id': self.id,
                 'member_id': membership.id,
                 'member_name': membership.name(),

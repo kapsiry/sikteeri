@@ -26,7 +26,7 @@ from services.models import Alias, Service, ServiceType
 from membership.templatetags.sorturl import lookup_sort
 from membership.decorators import trusted_host_required
 from membership.forms import PersonApplicationForm, OrganizationApplicationForm, ContactForm, \
-    InvoicingDetailsForm
+    InvoicingDetailsForm, SupportingOrganizationApplicationForm, SupportingPersonApplicationForm
 from membership.utils import log_change, serializable_membership_info, admtool_membership_details, \
     get_client_ip, bake_log_entries
 from membership.public_memberlist import public_memberlist_data
@@ -189,6 +189,23 @@ APPLICATION_KINDS = {
                    'capacity, such as registered associations. A company can apply for supporting '
                    'membership.'),
     },
+    'supporting_organization': {
+        'form': SupportingOrganizationApplicationForm,
+        'member_type': 'S',
+        'title': _('Supporting member application'),
+        'heading': _("Supporting member's application form for organizations"),
+        'intro': _('This is the supporting membership application form for associations, companies and '
+                   'other organizations. A supporting member supports the association and gets no user '
+                   'account or services.'),
+    },
+    'supporting_person': {
+        'form': SupportingPersonApplicationForm,
+        'member_type': 'S',
+        'title': _('Supporting member application'),
+        'heading': _("Supporting member's application form for persons"),
+        'intro': _('This is the supporting membership application form for private persons. A supporting '
+                   'member supports the association and gets no user account or services.'),
+    },
 }
 
 
@@ -311,6 +328,19 @@ def _save_organization(f, member_type):
     return membership, invoicing_details, services
 
 
+def _save_supporting_person(f):
+    """Save a person's supporting membership application"""
+    person = Contact(first_name=f['first_name'], given_names=f['given_names'], last_name=f['last_name'],
+                     street_address=f['street_address'], postal_code=f['postal_code'],
+                     post_office=f['post_office'], country=f['country'], email=f['email'],
+                     phone=f['sms'], sms=f['sms'])
+    person.save()
+    membership = Membership(type='S', status='N', person=person, nationality=f['nationality'],
+                            municipality=f['municipality'], extra_info=f['extra_info'])
+    membership.save()
+    return membership
+
+
 # Public access
 def organization_application_save(request, kind='organization'):
     if request.method != 'POST':
@@ -321,8 +351,12 @@ def organization_application_save(request, kind='organization'):
     f = form.cleaned_data
 
     with transaction.atomic():
-        membership, invoicing_details, services = _save_organization(
-            f, APPLICATION_KINDS[kind]['member_type'])
+        invoicing_details, services = None, []
+        if kind == 'supporting_person':
+            membership = _save_supporting_person(f)
+        else:
+            membership, invoicing_details, services = _save_organization(
+                f, APPLICATION_KINDS[kind]['member_type'])
 
         send_mail(_('Membership application received'),
                   render_to_string('membership/application_confirmation.txt',
@@ -810,7 +844,7 @@ def membership_edit(request, id, template_name='membership/membership_edit.html'
             self.fields['approved'].required = False
             self.fields['approved'].widget.attrs['readonly'] = 'readonly'
             instance = getattr(self, 'instance', None)
-            if instance and instance.type == 'O':
+            if instance and instance.organization_id:
                 self.fields["birth_year"].widget = HiddenInput()
                 self.fields['birth_year'].required = False
 

@@ -3,17 +3,12 @@ Hei!
 Tämä on Kapsi Internet-käyttäjät ry:n jäsenmaksulasku. Jos laskussa on
 virheitä tai muuta kysyttävää, voit ottaa yhteyttä vastaamalla tähän
 viestiin.
-{% if membership_type_raw == 'S' %}
-Huomio: Kannatusjäsenten jäsenmaksu on noussut. Yhteisöille on tullut
-mahdolliseksi valita uusi jäsenluokka, yhteisöjäsenyys, jonka jäsenmaksu
-on pienempi. Halutessanne vaihtaa jäsenryhmää, vastatkaa tähän viestiin.
-{% endif %}
 Kapsi Internet-käyttäjät ry                 LASKU
 Kaitoväylä 14 B 9                           
 90570 OULU                                  {{ today|date:"SHORT_DATE_FORMAT" }}
 
 {{ member_name|ljust:"43" }} Jäsennumero   {{ member_id }}{% if billing_contact and billing_name and billing_name != member_name %}
-{% if membership_type_raw != "O" %}c/o {% endif %}{{ billing_name|ljust:"43" }}{% endif %}
+{% if not is_organization %}c/o {% endif %}{{ billing_name|ljust:"43" }}{% endif %}
 {{ street_address|ljust:"43" }} Laskunnumero  {{ bill_id }}{% for line in street_address_more %}
 {{ line }}{% endfor %}
 {{ postal_line|ljust:"43" }} Eräpäivä      {{ due_date|date:"SHORT_DATE_FORMAT" }}

@@ -496,3 +496,58 @@ class OrganizationApplicationForm(ApplicationSections, forms.Form):
             return _('The e-invoice address starts with 0037 but does not contain your business ID. '
                      'Please check it.')
         return None
+
+
+class SupportingOrganizationApplicationForm(OrganizationApplicationForm):
+    """Supporting membership of an association, a company or another
+    organization. A supporting member gets no user account, so there is no
+    technical contact and there are no services."""
+
+    SECTIONS = tuple(section for section in OrganizationApplicationForm.SECTIONS
+                     if section[0] not in ('tech', 'login', 'services'))
+
+    def __init__(self, *args, **kwargs):
+        super(SupportingOrganizationApplicationForm, self).__init__(*args, **kwargs)
+        for name in ('tech_name', 'tech_email', 'unix_login', 'mysql_database', 'postgresql_database',
+                     'login_vhost'):
+            del self.fields[name]
+        self.fields['sms'].required = False
+        self.fields['sms'].help_text = _('Optional. Used for reminders of unpaid bills.')
+
+
+class SupportingPersonApplicationForm(ApplicationSections, PersonBaseContactForm):
+    """Supporting membership of a person: no user account and no services,
+    so only what the member register and billing need is asked."""
+
+    municipality = forms.CharField(max_length=30, min_length=2, label=_('Home municipality'),
+                                   help_text=_('Finnish municipality'))
+    nationality = forms.CharField(max_length=30, min_length=5, label=_('Nationality'),
+                                  initial=_('Finnish nationality'), help_text=_('Your nationality'))
+    street_address = StreetAddressField(min_length=4, label=_('Street address'),
+                                        error_messages={'required': _('Street address required.')})
+    postal_code = forms.RegexField(regex='^[a-zA-Z0-9-]{2,10}$', label=_('Postal code'),
+                                   error_messages={'required': _('Postal code required.')})
+    post_office = forms.CharField(max_length=30, min_length=2, label=_('Post office'))
+    country = forms.CharField(max_length=128, label=_('Country'), initial=_('Finland'))
+    email = forms.EmailField(label=_('E-mail'), help_text=_('Bills and reminders are sent here.'))
+    sms = PhoneNumberField(required=False, error_messages={'invalid': _('SMS number invalid.')},
+                           label=_('Mobile number'),
+                           help_text=_('Optional. Used for reminders of unpaid bills.'))
+    extra_info = forms.CharField(label=_('Additional information'), widget=forms.Textarea(attrs={'cols': '40'}),
+                                 required=False, max_length=1000,
+                                 help_text=_('You can write additional questions or details here'))
+
+    SECTIONS = (
+        ('person', _('Personal details'), '',
+         ['given_names', 'first_name', 'last_name', 'municipality', 'nationality'], False),
+        ('address', _('Postal address'), '',
+         ['street_address', 'postal_code', 'post_office', 'country'], False),
+        ('contact', _('Other contact details'), '',
+         ['sms', 'email'], False),
+        ('extra_info', _('Additional details'), '',
+         ['extra_info'], True),
+    )
+
+    def clean(self):
+        self.check_finnish_postal_codes('postal_code')
+        return self.cleaned_data
