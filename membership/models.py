@@ -10,6 +10,7 @@ from membership.reference_numbers import barcode_4, group_right,\
     generate_membership_bill_reference_number
 
 import traceback
+from email import utils as emailutils
 
 from io import StringIO, BytesIO
 
@@ -22,6 +23,7 @@ import django.utils.timezone
 from django.conf import settings
 from django.template.loader import render_to_string
 from django.forms import ValidationError
+from django.core.validators import RegexValidator, MinValueValidator, MaxValueValidator
 
 from django.db.models.query import QuerySet
 
@@ -30,7 +32,8 @@ from django.contrib.contenttypes.models import ContentType
 from .utils import log_change, tupletuple_to_dict
 
 from membership.signals import send_as_email, send_preapprove_email, send_duplicate_payment_notice
-from .email_utils import bill_sender, preapprove_email_sender, duplicate_payment_sender, format_email
+from .email_utils import bill_sender, preapprove_email_sender, duplicate_payment_sender, format_email,\
+    billing_message
 
 
 logger = logging.getLogger("membership.models")
@@ -83,6 +86,25 @@ BILL_TYPES = (
 )
 BILL_TYPES_DICT = tupletuple_to_dict(BILL_TYPES)
 
+INVOICING_CHANNEL_EMAIL = 'E'
+INVOICING_CHANNEL_EINVOICE = 'I'
+INVOICING_CHANNELS = (
+    (INVOICING_CHANNEL_EMAIL, _('Email bill')),
+    (INVOICING_CHANNEL_EINVOICE, _('E-invoice')),
+)
+
+validate_einvoice_address = RegexValidator(
+    r'^ *(?:[A-Za-z0-9] *){8,35}$', _('An e-invoice address has 8 to 35 letters and digits.'))
+validate_einvoice_operator = RegexValidator(
+    r'^ *(?:[A-Za-z0-9] *){4,35}$', _('An operator code has 4 to 35 letters and digits.'))
+validate_single_line = RegexValidator(
+    r'^[^\r\n;]*$', _('Only one line, without semicolons.'))
+
+
+def address_lines(street_address):
+    """A street address may have several lines. Returns the lines that have text."""
+    return [' '.join(line.split()) for line in (street_address or '').splitlines() if line.strip()]
+
 
 def logging_log_change(sender, instance, created, **kwargs):
     operation = "created" if created else "modified"
@@ -109,10 +131,12 @@ class Contact(models.Model):
     last_name = models.CharField(max_length=128, verbose_name=_('Last name'), blank=True)
     organization_name = models.CharField(max_length=256, verbose_name=_('Organization name'), blank=True)
 
-    street_address = models.CharField(max_length=128, verbose_name=_('Street address'))
-    postal_code = models.CharField(max_length=10, verbose_name=_('Postal code'))
-    post_office = models.CharField(max_length=128, verbose_name=_('Post office'))
-    country = models.CharField(max_length=128, verbose_name=_('Country'))
+    # The postal address is required from a member's own contact. A billing or
+    # technical contact may leave it empty and then the member's own address is used.
+    street_address = models.CharField(max_length=128, blank=True, verbose_name=_('Street address'))
+    postal_code = models.CharField(max_length=10, blank=True, verbose_name=_('Postal code'))
+    post_office = models.CharField(max_length=128, blank=True, verbose_name=_('Post office'))
+    country = models.CharField(max_length=128, blank=True, verbose_name=_('Country'))
     phone = models.CharField(max_length=64, blank=True, verbose_name=_('Phone'))
     sms = models.CharField(max_length=64, blank=True, verbose_name=_('SMS number'))
     email = models.EmailField(blank=True, verbose_name=_('E-mail'))
@@ -168,13 +192,13 @@ class Contact(models.Model):
         if self.organization_name:
             return self.organization_name
         else:
-            return '%s %s' % (self.first_name, self.last_name)
+            return ('%s %s' % (self.first_name, self.last_name)).strip()
 
     def __str__(self):
         if self.organization_name:
             return self.organization_name
         else:
-            return '%s %s' % (self.last_name, self.first_name)
+            return ('%s %s' % (self.last_name, self.first_name)).strip()
 
 
 class MembershipManager(models.Manager):
@@ -244,9 +268,88 @@ class Membership(models.Model):
 
     locked = models.DateTimeField(blank=True, null=True, verbose_name=_('Membership locked'))
     dissociation_requested = models.DateTimeField(blank=True, null=True, verbose_name=_('Dissociation requested'))
+    dissociation_pending_until = models.DateTimeField(blank=True, null=True,
+                                                      verbose_name=_('Dissociation pending until'))
+    dissociation_reminder_sent = models.DateTimeField(blank=True, null=True,
+                                                      verbose_name=_('Reminder of the dissociation sent'))
     dissociated = models.DateTimeField(blank=True, null=True, verbose_name=_('Member dissociated'))
 
     objects = MembershipManager()
+
+    def dissociation_pending(self):
+        """The date a requested dissociation waits for, or None if it can be handled now."""
+        if self.status != STATUS_DIS_REQUESTED or self.dissociation_pending_until is None:
+            return None
+        if self.dissociation_pending_until > datetime.now():
+            return self.dissociation_pending_until
+        return None
+
+    @staticmethod
+    def dissociation_reminder_date(requested, pending_until):
+        """The day a member is reminded of a dissociation that was requested
+        at `requested` and waits until `pending_until`. None when it is not
+        reminded of: the wait is short, or reminding is switched off."""
+        if settings.DISSOCIATION_REMINDER_DAYS <= 0 or requested is None or pending_until is None:
+            return None
+        if pending_until - requested <= timedelta(days=settings.DISSOCIATION_REMINDER_MIN_WAIT_DAYS):
+            return None
+        return pending_until - timedelta(days=settings.DISSOCIATION_REMINDER_DAYS)
+
+    def dissociation_reminder_planned(self):
+        """The day this member is reminded of the waiting dissociation, or
+        None: nothing waits, it is not reminded of, or it is already done."""
+        if self.dissociation_reminder_sent:
+            return None
+        return self.dissociation_reminder_date(self.dissociation_requested, self.dissociation_pending())
+
+    def dissociation_reminder_due(self):
+        """True when the reminder of the waiting dissociation should go out now."""
+        planned = self.dissociation_reminder_planned()
+        return planned is not None and planned <= datetime.now()
+
+    def send_dissociation_reminder(self):
+        """Emails the member that the membership is about to end as requested,
+        and how to take the request back. Each request is reminded of once.
+
+        Raises BillingEmailNotFound when there is no address to write to."""
+        contact = self.primary_contact()
+        to = contact.email_to() if contact is not None else None
+        if not to:
+            to = self.billing_email()
+        # The last day of the paid period, as bills show it: the day before
+        # the moment the dissociation waits for
+        last_day = (self.dissociation_pending_until - timedelta(days=1)).date()
+        body = render_to_string('membership/dissociation_reminder_mail.txt', {
+            'membership': self, 'member_name': self.name(),
+            'requested': self.dissociation_requested, 'last_day': last_day,
+            'billing_email': emailutils.parseaddr(settings.BILLING_FROM_EMAIL)[1]})
+        subject = 'Muistutus: Kapsin jäsenyytesi päättyy %d.%d.%d' % (
+            last_day.day, last_day.month, last_day.year)
+        # Marked first: if the message is not sent, the mark is taken back
+        with transaction.atomic():
+            Membership.objects.filter(pk=self.pk).update(dissociation_reminder_sent=datetime.now())
+            billing_message(subject, body, [to]).send()
+        self.refresh_from_db()
+
+    def current_billingcycle(self):
+        """The billing cycle today belongs to, or None.
+
+        Not the latest one: the next cycle is created before the current one ends.
+        """
+        now = datetime.now()
+        return self.billingcycle_set.filter(start__lte=now, end__gte=now).order_by('-start').first()
+
+    def has_unpaid_bills(self):
+        """True if a cycle that has already started is neither paid nor cancelled."""
+        started = self.billingcycle_set.filter(start__lte=datetime.now(), is_paid=False)
+        return any(not cycle.is_cancelled() for cycle in started)
+
+    def paid_period_end(self):
+        """End of the current cycle if dissociation can wait for it, otherwise None."""
+        cycle = self.current_billingcycle()
+        if cycle is None or self.has_unpaid_bills():
+            return None
+        return cycle.end
 
     def primary_contact(self):
         if self.organization:
@@ -274,6 +377,26 @@ class Membership(models.Model):
             return self.person
         else:
             return self.organization
+
+    def bill_days_to_due(self):
+        """Days from sending a bill to its due date: the member's own payment
+        term when one is set in the invoicing details, otherwise the general one."""
+        details = InvoicingDetails.objects.filter(membership=self).first()
+        if details is not None and details.payment_term_days:
+            return details.payment_term_days
+        return settings.BILL_DAYS_TO_DUE
+
+    def billing_address_contact(self):
+        """The contact whose postal address bills and paper reminders use.
+
+        A billing contact has an address of its own only when invoices go to
+        a different address. Otherwise the member's address is kept in one
+        place, the member's own contact.
+        """
+        billing_contact = self.get_billing_contact()
+        if billing_contact is not None and billing_contact.street_address:
+            return billing_contact
+        return self.primary_contact() or billing_contact
 
     def billing_email(self):
         '''Finds the best email address for billing'''
@@ -316,7 +439,7 @@ class Membership(models.Model):
 
         super(Membership, self).save(*args, **kwargs)
 
-    def _change_status(self, new_status):
+    def _change_status(self, new_status, dissociation_pending_until=None):
         # Allowed transitions From State: [TO STATES]
         _allowed_transitions = {
             STATUS_NEW: [
@@ -353,8 +476,12 @@ class Membership(models.Model):
                 if not me.approved:
                     me.approved = datetime.now()
                 me.dissociation_requested = None
+                me.dissociation_pending_until = None
+                me.dissociation_reminder_sent = None
             elif new_status == STATUS_DIS_REQUESTED:
                 me.dissociation_requested = datetime.now()
+                me.dissociation_pending_until = dissociation_pending_until
+                me.dissociation_reminder_sent = None
             elif new_status == STATUS_DISASSOCIATED:
                 me.dissociated = datetime.now()
                 me.cancel_outstanding_bills()
@@ -387,10 +514,25 @@ class Membership(models.Model):
         self._change_status(new_status=STATUS_APPROVED)
         log_change(self, user, change_message="Approved")
 
-    def request_dissociation(self, user):
+    def request_dissociation(self, user, at_paid_period_end=False):
+        """Move the member to dissociation requested.
+
+        With at_paid_period_end the request waits until the current billing
+        cycle ends. That is refused when the member has unpaid bills.
+        """
         assert user is not None
-        self._change_status(new_status='S')
-        log_change(self, user, change_message="Dissociation requested")
+        if not at_paid_period_end:
+            self._change_status(new_status=STATUS_DIS_REQUESTED)
+            log_change(self, user, change_message="Dissociation requested")
+            return
+        if self.current_billingcycle() is None:
+            raise MembershipOperationError("Can't wait for the end of the paid period: no current billing cycle")
+        pending_until = self.paid_period_end()
+        if pending_until is None:
+            raise MembershipOperationError("Can't wait for the end of the paid period: member has unpaid bills")
+        self._change_status(new_status=STATUS_DIS_REQUESTED, dissociation_pending_until=pending_until)
+        log_change(self, user, change_message="Dissociation requested at the end of the paid period (%s)" %
+                   pending_until.strftime("%Y-%m-%d"))
 
     def cancel_dissociation_request(self, user):
         assert user is not None
@@ -401,6 +543,10 @@ class Membership(models.Model):
 
     def dissociate(self, user):
         assert user is not None
+        if self.dissociation_pending():
+            raise MembershipOperationError("Can't dissociate before {date}: dissociation was requested at the end "
+                                           "of the paid period".format(
+                                               date=self.dissociation_pending_until.strftime("%Y-%m-%d")))
         self._change_status(new_status=STATUS_DISASSOCIATED)
         log_change(self, user, change_message="Dissociated")
 
@@ -442,6 +588,8 @@ class Membership(models.Model):
                     self.organization]
 
         self._change_status(new_status=STATUS_DELETED)
+
+        InvoicingDetails.objects.filter(membership=self).delete()
 
         for contact in contacts:
             if contact is not None:
@@ -848,7 +996,7 @@ class Bill(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.due_date:
-            self.due_date = datetime.now() + timedelta(days=settings.BILL_DAYS_TO_DUE)
+            self.due_date = datetime.now() + timedelta(days=self.billingcycle.membership.bill_days_to_due())
             # Second is from reminder_count so that tests can assume due_date
             # is monotonically increasing
             self.due_date = self.due_date.replace(hour=23, minute=59, second=self.reminder_count % 60)
@@ -882,10 +1030,13 @@ class Bill(models.Model):
                 'member_name': membership.name(),
                 'billing_contact': membership.billing_contact,
                 'billing_name': str(membership.get_billing_contact()),
-                'street_address': membership.get_billing_contact().street_address,
-                'postal_code': membership.get_billing_contact().postal_code,
-                'post_office': membership.get_billing_contact().post_office,
-                'country': membership.get_billing_contact().country,
+                'street_address': (address_lines(membership.billing_address_contact().street_address) or [''])[0],
+                'street_address_more': address_lines(membership.billing_address_contact().street_address)[1:],
+                'postal_code': membership.billing_address_contact().postal_code,
+                'postal_line': ('%s %s' % (membership.billing_address_contact().postal_code,
+                                           membership.billing_address_contact().post_office.upper())).strip(),
+                'post_office': membership.billing_address_contact().post_office,
+                'country': membership.billing_address_contact().country,
                 'billingcycle': self.billingcycle,
                 'iban_account_number': settings.IBAN_ACCOUNT_NUMBER,
                 'bic_code': settings.BIC_CODE,
@@ -913,9 +1064,12 @@ class Bill(models.Model):
                 'member_name': membership.name(),
                 'billing_contact': membership.billing_contact,
                 'billing_name': str(membership.get_billing_contact()),
-                'street_address': membership.get_billing_contact().street_address,
-                'postal_code': membership.get_billing_contact().postal_code,
-                'post_office': membership.get_billing_contact().post_office,
+                'street_address': (address_lines(membership.billing_address_contact().street_address) or [''])[0],
+                'street_address_more': address_lines(membership.billing_address_contact().street_address)[1:],
+                'postal_code': membership.billing_address_contact().postal_code,
+                'postal_line': ('%s %s' % (membership.billing_address_contact().postal_code,
+                                           membership.billing_address_contact().post_office.upper())).strip(),
+                'post_office': membership.billing_address_contact().post_office,
                 'municipality': membership.municipality,
                 'billing_email': membership.get_billing_contact().email,
                 'email': membership.primary_contact().email,
@@ -1046,6 +1200,97 @@ class Payment(models.Model):
             return Payment.objects.latest("payment_day").payment_day
         except Payment.DoesNotExist:
             return None
+
+
+class InvoicingDetails(models.Model):
+    """How a member wants to be invoiced: by email or as an e-invoice, and
+    the references the member's invoice handling requires.
+
+    One per membership, for any member type. A member without one is
+    invoiced by email.
+    """
+    logs = property(_get_logs)
+
+    membership = models.OneToOneField('Membership', related_name='invoicing_details',
+                                      verbose_name=_('Membership'), on_delete=models.CASCADE)
+    channel = models.CharField(max_length=1, choices=INVOICING_CHANNELS, default=INVOICING_CHANNEL_EMAIL,
+                               verbose_name=_('Invoicing channel'))
+    einvoice_address = models.CharField(max_length=35, blank=True, validators=[validate_einvoice_address],
+                                        verbose_name=_('E-invoice address'))
+    einvoice_operator = models.CharField(max_length=35, blank=True, validators=[validate_einvoice_operator],
+                                         verbose_name=_('E-invoice operator'))
+    buyer_reference = models.CharField(max_length=35, blank=True, validators=[validate_single_line],
+                                       verbose_name=_('Buyer reference'))
+    order_number = models.CharField(max_length=35, blank=True, validators=[validate_single_line],
+                                    verbose_name=_('Order number'))
+    accounting_reference = models.CharField(max_length=35, blank=True, validators=[validate_single_line],
+                                            verbose_name=_('Accounting reference'))
+    agreement_number = models.CharField(max_length=35, blank=True, validators=[validate_single_line],
+                                        verbose_name=_('Agreement number'))
+    contact_person = models.CharField(max_length=70, blank=True, validators=[validate_single_line],
+                                      verbose_name=_('Contact person for invoices'))
+    payment_term_days = models.PositiveSmallIntegerField(
+        blank=True, null=True, verbose_name=_('Payment term in days'),
+        validators=[MinValueValidator(1), MaxValueValidator(90)],
+        help_text=_('Only when the member requires another payment term than usual. '
+                    'Used for the due date of new bills and reminders.'))
+    einvoice_only = models.BooleanField(
+        default=False, verbose_name=_('E-invoice only'),
+        help_text=_('The member does not accept bills by email.'))
+    active_since = models.DateField(blank=True, null=True, verbose_name=_('E-invoicing active since'))
+    cancelled_on = models.DateField(blank=True, null=True, verbose_name=_('E-invoicing cancelled on'))
+    created = models.DateTimeField(auto_now_add=True, verbose_name=_('Invoicing details created'))
+    last_changed = models.DateTimeField(auto_now=True, verbose_name=_('Invoicing details changed'))
+
+    def __str__(self):
+        if self.channel == INVOICING_CHANNEL_EINVOICE:
+            text = '%s %s / %s' % (self.get_channel_display(), self.einvoice_address, self.einvoice_operator)
+            return text
+        return str(self.get_channel_display())
+
+    def clean_fields(self, exclude=None):
+        # People copy these with spaces and in lower case
+        self.einvoice_address = (self.einvoice_address or '').replace(' ', '').upper()
+        self.einvoice_operator = (self.einvoice_operator or '').replace(' ', '').upper()
+        super(InvoicingDetails, self).clean_fields(exclude=exclude)
+
+    def clean(self):
+        errors = {}
+        if bool(self.einvoice_address) != bool(self.einvoice_operator):
+            missing = 'einvoice_operator' if self.einvoice_address else 'einvoice_address'
+            errors[missing] = _('Give both the e-invoice address and the operator, or neither.')
+        if self.channel == INVOICING_CHANNEL_EINVOICE and not (self.einvoice_address and self.einvoice_operator):
+            errors['channel'] = _('The e-invoice channel needs an e-invoice address and an operator.')
+        if self.einvoice_only and self.channel != INVOICING_CHANNEL_EINVOICE:
+            errors['einvoice_only'] = _('E-invoice only needs the e-invoice channel.')
+        if errors:
+            raise ValidationError(errors)
+
+    # The fields that let the receiver match an invoice automatically
+    # (kohdistustieto): contract number in the buyer reference, order number,
+    # accounting reference
+    ALLOCATION_FIELDS = ('buyer_reference', 'order_number', 'accounting_reference')
+
+    def allocation_warning(self):
+        """The State Treasury's guidance: an invoice can carry only one piece
+        of allocation data to be handled automatically. Returns a warning
+        text when more than one is filled in."""
+        if len([field for field in self.ALLOCATION_FIELDS if getattr(self, field)]) > 1:
+            return _("An invoice can carry only one piece of allocation data for automatic handling: "
+                     "buyer reference, order number or accounting reference. More than one is filled in.")
+        return None
+
+    def warnings(self):
+        return [warning for warning in (self.einvoice_address_warning(), self.allocation_warning()) if warning]
+
+    def einvoice_address_warning(self):
+        """A Finnish OVT code is 0037 followed by the business ID without its
+        hyphen. Returns a warning text when the address looks like an OVT
+        code of some other business ID."""
+        business_id = self.membership.organization_registration_number.replace('-', '')
+        if self.einvoice_address.startswith('0037') and business_id and business_id not in self.einvoice_address:
+            return _("The e-invoice address starts with 0037 but does not contain the member's business ID.")
+        return None
 
 
 class ApplicationPoll(models.Model):

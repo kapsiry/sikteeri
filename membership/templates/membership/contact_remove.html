@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% load i18n %}
+
+{% block content %}
+<a href="{% url "membership_edit" membership.id %}">{% trans "Back to member overview" %}</a>
+<hr />
+<h2>{% if contact_type == "billing_contact" %}{% trans "Remove billing contact" %}{% else %}{% trans "Remove technical contact" %}{% endif %}: #{{ membership.id }} {{ membership.name }}</h2>
+<table class="infobox">
+  {% if contact.name %}<tr class="table_row"><td class="key_column">{% trans "Name" %}</td><td class="value_column">{{ contact.name }}</td></tr>{% endif %}
+  {% if contact.street_address %}<tr class="table_row"><td class="key_column">{% trans "Street address" %}</td><td class="value_column">{{ contact.street_address|linebreaksbr }}<br />{{ contact.postal_code }} {{ contact.post_office }}</td></tr>{% endif %}
+  {% if contact.email %}<tr class="table_row"><td class="key_column">{% trans "E-mail" %}</td><td class="value_column">{{ contact.email }}</td></tr>{% endif %}
+  {% if contact.sms %}<tr class="table_row"><td class="key_column">{% trans "SMS number" %}</td><td class="value_column">{{ contact.sms }}</td></tr>{% endif %}
+</table>
+{% if not contact.name and not contact.email and not contact.street_address %}
+<p>{% trans "This contact is empty." %}</p>
+{% endif %}
+<p>
+  {% if contact_type == "billing_contact" %}{% trans "After this the member's bills and reminders go to the member's own contact." %}{% endif %}
+  {% trans "The contact is deleted and can't be brought back." %}
+</p>
+<form method="POST">{% csrf_token %}
+  <p><input id="submit_button" type="submit" value="{% trans "Remove contact" %}" /></p>
+</form>
+{% endblock %}
