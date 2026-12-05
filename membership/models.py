@@ -10,6 +10,7 @@ from membership.reference_numbers import barcode_4, group_right,\
     generate_membership_bill_reference_number
 
 import traceback
+from email import utils as emailutils
 
 from io import StringIO, BytesIO
 
@@ -30,7 +31,8 @@ from django.contrib.contenttypes.models import ContentType
 from .utils import log_change, tupletuple_to_dict
 
 from membership.signals import send_as_email, send_preapprove_email, send_duplicate_payment_notice
-from .email_utils import bill_sender, preapprove_email_sender, duplicate_payment_sender, format_email
+from .email_utils import bill_sender, preapprove_email_sender, duplicate_payment_sender, format_email,\
+    billing_message
 
 
 logger = logging.getLogger("membership.models")
@@ -246,6 +248,8 @@ class Membership(models.Model):
     dissociation_requested = models.DateTimeField(blank=True, null=True, verbose_name=_('Dissociation requested'))
     dissociation_pending_until = models.DateTimeField(blank=True, null=True,
                                                       verbose_name=_('Dissociation pending until'))
+    dissociation_reminder_sent = models.DateTimeField(blank=True, null=True,
+                                                      verbose_name=_('Reminder of the dissociation sent'))
     dissociated = models.DateTimeField(blank=True, null=True, verbose_name=_('Member dissociated'))
 
     objects = MembershipManager()
@@ -257,6 +261,53 @@ class Membership(models.Model):
         if self.dissociation_pending_until > datetime.now():
             return self.dissociation_pending_until
         return None
+
+    @staticmethod
+    def dissociation_reminder_date(requested, pending_until):
+        """The day a member is reminded of a dissociation that was requested
+        at `requested` and waits until `pending_until`. None when it is not
+        reminded of: the wait is short, or reminding is switched off."""
+        if settings.DISSOCIATION_REMINDER_DAYS <= 0 or requested is None or pending_until is None:
+            return None
+        if pending_until - requested <= timedelta(days=settings.DISSOCIATION_REMINDER_MIN_WAIT_DAYS):
+            return None
+        return pending_until - timedelta(days=settings.DISSOCIATION_REMINDER_DAYS)
+
+    def dissociation_reminder_planned(self):
+        """The day this member is reminded of the waiting dissociation, or
+        None: nothing waits, it is not reminded of, or it is already done."""
+        if self.dissociation_reminder_sent:
+            return None
+        return self.dissociation_reminder_date(self.dissociation_requested, self.dissociation_pending())
+
+    def dissociation_reminder_due(self):
+        """True when the reminder of the waiting dissociation should go out now."""
+        planned = self.dissociation_reminder_planned()
+        return planned is not None and planned <= datetime.now()
+
+    def send_dissociation_reminder(self):
+        """Emails the member that the membership is about to end as requested,
+        and how to take the request back. Each request is reminded of once.
+
+        Raises BillingEmailNotFound when there is no address to write to."""
+        contact = self.primary_contact()
+        to = contact.email_to() if contact is not None else None
+        if not to:
+            to = self.billing_email()
+        # The last day of the paid period, as bills show it: the day before
+        # the moment the dissociation waits for
+        last_day = (self.dissociation_pending_until - timedelta(days=1)).date()
+        body = render_to_string('membership/dissociation_reminder_mail.txt', {
+            'membership': self, 'member_name': self.name(),
+            'requested': self.dissociation_requested, 'last_day': last_day,
+            'billing_email': emailutils.parseaddr(settings.BILLING_FROM_EMAIL)[1]})
+        subject = 'Muistutus: Kapsin jäsenyytesi päättyy %d.%d.%d' % (
+            last_day.day, last_day.month, last_day.year)
+        # Marked first: if the message is not sent, the mark is taken back
+        with transaction.atomic():
+            Membership.objects.filter(pk=self.pk).update(dissociation_reminder_sent=datetime.now())
+            billing_message(subject, body, [to]).send()
+        self.refresh_from_db()
 
     def current_billingcycle(self):
         """The billing cycle today belongs to, or None.
@@ -384,9 +435,11 @@ class Membership(models.Model):
                     me.approved = datetime.now()
                 me.dissociation_requested = None
                 me.dissociation_pending_until = None
+                me.dissociation_reminder_sent = None
             elif new_status == STATUS_DIS_REQUESTED:
                 me.dissociation_requested = datetime.now()
                 me.dissociation_pending_until = dissociation_pending_until
+                me.dissociation_reminder_sent = None
             elif new_status == STATUS_DISASSOCIATED:
                 me.dissociated = datetime.now()
                 me.cancel_outstanding_bills()

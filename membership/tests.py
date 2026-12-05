@@ -9,6 +9,8 @@ from io import StringIO
 
 import os
 import os.path
+from email.utils import parseaddr
+from unittest import mock
 import logging
 import json
 
@@ -1868,6 +1870,236 @@ class DissociationAtPaidPeriodEndTest(TestCase):
         response = self.client.get('/membership/memberships/edit/%s/' % m.id)
         self.assertNotContains(response, '/membership/memberships/dissociate/%s/' % m.id)
         self.assertNotContains(response, 'name="dissociation_pending_until"')
+
+
+class DissociationReminderTest(TestCase):
+    """A member who asked long ago to leave when the paid period ends is
+    reminded of it once, shortly before that day."""
+    fixtures = ['membership_fees.json', 'test_user.json']
+
+    def setUp(self):
+        self.user = User.objects.get(id=1)
+        self.client.login(username='admin', password='dhtn')
+
+    def waiting_member(self, requested_days_before=200, days_left=44):
+        """A member whose dissociation waits for a day `days_left` days ahead
+        and was requested `requested_days_before` days before that day."""
+        m = create_dummy_member('N')
+        m.preapprove(self.user)
+        m.approve(self.user)
+        mail.outbox = []
+        end = datetime.now() + timedelta(days=days_left, hours=1)
+        cycle = BillingCycle.objects.create(membership=m, start=end - timedelta(days=365), end=end,
+                                            sum=Decimal('40.00'), is_paid=True)
+        Bill.objects.create(billingcycle=cycle, due_date=cycle.start + timedelta(days=14))
+        mail.outbox = []
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        Membership.objects.filter(pk=m.pk).update(
+            dissociation_requested=end - timedelta(days=requested_days_before))
+        m.refresh_from_db()
+        return m
+
+    def test_billing_gets_a_copy_of_the_reminder(self):
+        m = self.waiting_member()
+        with self.settings(BILLING_CC_EMAIL='laskutus-kopio@example.com'):
+            makebills()
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [m.email_to()])
+        self.assertEqual(mail.outbox[0].bcc, ['laskutus-kopio@example.com'])
+        self.assertEqual(mail.outbox[0].extra_headers['CC'], 'laskutus-kopio@example.com')
+
+    def test_reminded_once_when_the_day_is_near(self):
+        m = self.waiting_member()
+        self.assertTrue(m.dissociation_reminder_due())
+        makebills()
+        self.assertEqual(len(mail.outbox), 1)
+        message = mail.outbox[0]
+        # The last day of the paid period, the same day the bill shows
+        end = BillingCycle.objects.get(membership=m).end_date()
+        self.assertEqual(end, (m.dissociation_pending_until - timedelta(days=1)).date())
+        self.assertEqual(message.to, [m.email_to()])
+        self.assertEqual(message.from_email, settings.BILLING_FROM_EMAIL)
+        self.assertEqual(message.subject, 'Muistutus: Kapsin jäsenyytesi päättyy %d.%d.%d' % (
+            end.day, end.month, end.year))
+        self.assertEqual(message.bcc, [])
+        self.assertNotIn('CC', message.extra_headers)
+        self.assertIn('päättyy %d.%d.%d.' % (end.day, end.month, end.year), message.body)
+        self.assertIn('(jäsennumero %d)' % m.id, message.body)
+        # How to take the request back: the billing address
+        self.assertIn('jatkaa jäsenenä', message.body)
+        self.assertIn(parseaddr(settings.BILLING_FROM_EMAIL)[1], message.body)
+        m.refresh_from_db()
+        self.assertIsNotNone(m.dissociation_reminder_sent)
+        self.assertFalse(m.dissociation_reminder_due())
+        # Nothing else changed, and the next runs are silent
+        self.assertEqual(m.status, STATUS_DIS_REQUESTED)
+        self.assertEqual(m.dissociation_pending_until, BillingCycle.objects.get(membership=m).end)
+        makebills()
+        makebills()
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_not_reminded_before_the_reminder_day(self):
+        m = self.waiting_member(days_left=46)
+        self.assertFalse(m.dissociation_reminder_due())
+        self.assertEqual(m.dissociation_reminder_planned().date(),
+                         (m.dissociation_pending_until - timedelta(days=45)).date())
+        makebills()
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertIsNone(Membership.objects.get(pk=m.pk).dissociation_reminder_sent)
+
+    def test_not_reminded_of_a_request_made_shortly_before(self):
+        # Exactly 120 days is not "over 120 days"
+        for days in (30, 119, 120):
+            m = self.waiting_member(requested_days_before=days, days_left=20)
+            self.assertIsNone(m.dissociation_reminder_planned(), days)
+            self.assertFalse(m.dissociation_reminder_due(), days)
+        makebills()
+        self.assertEqual(len(mail.outbox), 0)
+        m = self.waiting_member(requested_days_before=121, days_left=20)
+        self.assertTrue(m.dissociation_reminder_due())
+        makebills()
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_reminded_late_when_the_reminder_day_was_missed(self):
+        m = self.waiting_member(days_left=3)
+        makebills()
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_not_reminded_after_the_paid_period_has_ended(self):
+        m = self.waiting_member()
+        Membership.objects.filter(pk=m.pk).update(dissociation_pending_until=datetime.now() - timedelta(days=1))
+        makebills()
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_not_reminded_of_a_request_that_does_not_wait(self):
+        m = create_dummy_member('N')
+        m.preapprove(self.user)
+        m.approve(self.user)
+        m.request_dissociation(self.user)
+        Membership.objects.filter(pk=m.pk).update(dissociation_requested=datetime.now() - timedelta(days=300))
+        mail.outbox = []
+        makebills()
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_days_come_from_the_settings(self):
+        m = self.waiting_member(requested_days_before=200, days_left=44)
+        with self.settings(DISSOCIATION_REMINDER_DAYS=0):
+            self.assertIsNone(m.dissociation_reminder_planned())
+            makebills()
+        with self.settings(DISSOCIATION_REMINDER_DAYS=30):
+            makebills()
+        with self.settings(DISSOCIATION_REMINDER_MIN_WAIT_DAYS=200):
+            makebills()
+        self.assertEqual(len(mail.outbox), 0)
+        with self.settings(DISSOCIATION_REMINDER_DAYS=60, DISSOCIATION_REMINDER_MIN_WAIT_DAYS=199):
+            makebills()
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_a_new_request_is_reminded_of_again(self):
+        m = self.waiting_member()
+        makebills()
+        self.assertEqual(len(mail.outbox), 1)
+        m.refresh_from_db()
+        m.cancel_dissociation_request(self.user)
+        self.assertIsNone(m.dissociation_reminder_sent)
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        self.assertIsNone(m.dissociation_reminder_sent)
+        # The new request was made just now, 44 days before the day: no reminder
+        self.assertEqual(len(mail.outbox), 1)
+        makebills()
+        self.assertEqual(len(mail.outbox), 1)
+        Membership.objects.filter(pk=m.pk).update(dissociation_requested=datetime.now() - timedelta(days=200))
+        makebills()
+        self.assertEqual(len(mail.outbox), 2)
+
+    def test_organization_is_reminded_at_its_own_address(self):
+        m = self.waiting_member()
+        person = m.person
+        person.organization_name = 'Yhdistys ry'
+        person.save()
+        Membership.objects.filter(pk=m.pk).update(type='O', person=None, organization=person)
+        makebills()
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [person.email_to()])
+        self.assertIn('Hei Yhdistys ry,', mail.outbox[0].body)
+
+    def test_billing_address_is_used_when_the_member_has_no_address(self):
+        m = self.waiting_member()
+        billing = Contact.objects.create(first_name='Maksaja', last_name='Meikäläinen',
+                                         email='maksaja@example.com', street_address='Katu 1',
+                                         postal_code='00100', post_office='Helsinki', country='Finland')
+        Contact.objects.filter(pk=m.person_id).update(email='')
+        Membership.objects.filter(pk=m.pk).update(billing_contact=billing)
+        makebills()
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [billing.email_to()])
+
+    def test_member_without_any_address_does_not_stop_the_others(self):
+        without = self.waiting_member()
+        Contact.objects.filter(pk=without.person_id).update(email='')
+        other = self.waiting_member()
+        handler = MockLoggingHandler()
+        makebills_logger.addHandler(handler)
+        try:
+            makebills()
+        finally:
+            makebills_logger.removeHandler(handler)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [other.email_to()])
+        self.assertIsNone(Membership.objects.get(pk=without.pk).dissociation_reminder_sent)
+        self.assertTrue(any('No address to remind' in message for message in handler.messages['error']))
+
+    def test_failed_sending_is_tried_again(self):
+        m = self.waiting_member()
+        with mock.patch('django.core.mail.EmailMessage.send', side_effect=OSError('no mail server')):
+            makebills()
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertIsNone(Membership.objects.get(pk=m.pk).dissociation_reminder_sent)
+        makebills()
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_pages_tell_about_the_reminder(self):
+        # The request page tells the day beforehand, when the wait is long
+        m = create_dummy_member('N')
+        m.preapprove(self.user)
+        m.approve(self.user)
+        start = datetime.now() - timedelta(days=100)
+        cycle = BillingCycle.objects.create(membership=m, start=start, end=start + timedelta(days=365),
+                                            sum=Decimal('40.00'), is_paid=True)
+        Bill.objects.create(billingcycle=cycle, due_date=start + timedelta(days=14))
+        day = cycle.end - timedelta(days=45)
+        day_text = '%d.%d.%d' % (day.day, day.month, day.year)
+        url = '/membership/memberships/request_dissociation/%s/' % m.id
+        self.assertContains(self.client.get(url), 'muistutus sähköpostilla %s.' % day_text)
+        with self.settings(DISSOCIATION_REMINDER_DAYS=0):
+            self.assertNotContains(self.client.get(url), 'muistutus sähköpostilla')
+        # The member page tells the day, and afterwards that it was done
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        page = '/membership/memberships/edit/%s/' % m.id
+        self.assertContains(self.client.get(page), 'Muistutetaan siitä sähköpostilla %s' % day_text)
+        Membership.objects.filter(pk=m.pk).update(dissociation_pending_until=datetime.now() + timedelta(days=40),
+                                                  dissociation_requested=datetime.now() - timedelta(days=225))
+        makebills()
+        today = datetime.now()
+        response = self.client.get(page)
+        self.assertContains(response, 'Muistutettu siitä sähköpostilla %d.%d.%d' % (
+            today.day, today.month, today.year))
+        self.assertNotContains(response, 'Muistutetaan siitä')
+        # The date is not a field of the edit form
+        self.assertNotContains(response, 'name="dissociation_reminder_sent"')
+
+    def test_request_page_is_silent_when_the_wait_is_short(self):
+        m = create_dummy_member('N')
+        m.preapprove(self.user)
+        m.approve(self.user)
+        start = datetime.now() - timedelta(days=300)
+        cycle = BillingCycle.objects.create(membership=m, start=start, end=start + timedelta(days=365),
+                                            sum=Decimal('40.00'), is_paid=True)
+        Bill.objects.create(billingcycle=cycle, due_date=start + timedelta(days=14))
+        url = '/membership/memberships/request_dissociation/%s/' % m.id
+        response = self.client.get(url)
+        self.assertContains(response, 'value="paid_period_end"')
+        self.assertNotContains(response, 'muistutus sähköpostilla')
 
 
 class MemberCancelDissociationRequestTest(TestCase):

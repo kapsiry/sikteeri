@@ -50,6 +50,11 @@
   {% if membership.status == "S" %}
     {% if membership.dissociation_pending %}
       <span class="dissociation_pending_until">{% trans "Requests dissociation on" %} {{ membership.dissociation_pending_until|date:"j.n.Y" }}</span>
+      {% if membership.dissociation_reminder_sent %}
+        <span class="dissociation_pending_until">{% trans "Reminded of it by email on" %} {{ membership.dissociation_reminder_sent|date:"j.n.Y" }}</span>
+      {% elif membership.dissociation_reminder_planned %}
+        <span class="dissociation_pending_until">{% trans "Is reminded of it by email on" %} {{ membership.dissociation_reminder_planned|date:"j.n.Y" }}</span>
+      {% endif %}
     {% endif %}
     <a href="{% url "membership_cancel_dissociation_request" membership.id %}">{% trans "Cancel dissociation request" %}</a>
   {% endif %}
