@@ -28,13 +28,17 @@
   hakemuslomakkeeseen</a>
 </p>
 
-<!-- <h3>Kannatusjäsenet</h3>
+<h3>Kannatusjäsenet</h3>
 <p>
   Kannatusjäseneksi voidaan hyväksyä yksityinen henkilö tai oikeuskelpoinen
   yhteisö tai yritys, joka haluaa tukea yhdistyksen tarkoitusta ja toimintaa.
+  Kannatusjäsen ei saa käyttäjätunnusta eikä palveluita.
 </p>
 <p>
-  TODO: <a href="#">Kannatusjäsenen hakemuslomakkeeseen</a>
-</p> -->
+  <a href="{% url "supporting_person_application" %}">Kannatusjäsenen
+  hakemuslomakkeeseen (yksityishenkilö)</a><br />
+  <a href="{% url "supporting_organization_application" %}">Kannatusjäsenen
+  hakemuslomakkeeseen (yhteisö tai yritys)</a>
+</p>
 
 {% endblock %}

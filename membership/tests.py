@@ -9,6 +9,8 @@ from io import StringIO
 
 import os
 import os.path
+from email.utils import parseaddr
+from unittest import mock
 import logging
 import json
 
@@ -29,18 +31,22 @@ from django.http import HttpResponse, HttpRequest
 from django.utils.translation import gettext_lazy as _
 
 from membership import email_utils
-from membership.models import (Bill, BillingCycle, Contact, CancelledBill, Membership,
+from membership.models import (Bill, BillingCycle, Contact, CancelledBill, Membership, STATUS_DIS_REQUESTED,
                                MembershipOperationError, MembershipAlreadyStatus,
                                Fee, Payment, PaymentAttachedError, MEMBER_STATUS)
 from membership.models import logger as models_logger
 from membership import reference_numbers
-from membership.utils import tupletuple_to_dict, log_change, group_iban, admtool_membership_details, group_reference
-from membership.forms import LoginField, PhoneNumberField, OrganizationRegistrationNumber
+from membership.utils import tupletuple_to_dict, log_change, group_iban, admtool_membership_details, group_reference, \
+    serializable_membership_info
+from django.urls import reverse
+from django.forms.models import model_to_dict
+from membership.forms import LoginField, PhoneNumberField, OrganizationRegistrationNumber, StreetAddressField
+from membership.models import InvoicingDetails
 from membership.test_utils import create_dummy_member, MockLoggingHandler
 from membership.decorators import trusted_host_required
 from sikteeri.iptools import IpRangeList
 from services.models import Service, ServiceType, Alias
-from membership.billing.procountor_csv import create_csv
+from membership.billing.procountor_csv import create_csv, csv_text
 from procountor.procountor_api import ProcountorBankStatement, ProcountorBankStatementEvent, \
     ProcountorReferencePayment
 from membership.reference_numbers import generate_membership_bill_reference_number
@@ -851,6 +857,35 @@ class ProcountorExportTest(TestCase):
         self.assertEqual(len(result_csv.splitlines()), 4, "Creating cancelled bill csv failed")
         self.check_procountor_csv_format(result_csv)
 
+    def test_csv_text(self):
+        self.assertEqual(csv_text('Katu 1'), 'Katu 1')
+        self.assertEqual(csv_text('1234567890\nPL 123'), '1234567890, PL 123')
+        self.assertEqual(csv_text('1234567890\r\n\r\n  PL 123 \n'), '1234567890, PL 123')
+        self.assertEqual(csv_text('Yhdistys ry;Förening rf'), 'Yhdistys ry,Förening rf')
+        self.assertEqual(csv_text('Kerho "Testi" ry'), "Kerho 'Testi' ry")
+        self.assertEqual(csv_text('A\\B'), 'A\\B')
+        self.assertEqual(csv_text('A\\B', address_part=True), 'A/B')
+        self.assertEqual(csv_text(None), '')
+
+    def test_special_characters_do_not_break_export(self):
+        """The CSV has no quoting, so these used to stop the whole export"""
+        contact = self.membership.get_billing_contact()
+        contact.street_address = '1234567890\nPL 123'
+        contact.last_name = 'Meikä;läinen "Matti"'
+        contact.post_office = 'Oulu\\Uleåborg'
+        contact.save()
+        result_csv = create_csv()
+        lines = result_csv.splitlines()
+        self.assertEqual(len(lines), 2, "A bill is two lines, whatever the address contains")
+        self.check_procountor_csv_format(result_csv)
+        cells = lines[0].split(';')
+        self.assertEqual(len(cells), len(lines[1].split(';')))
+        address = cells[16].split('\\')
+        self.assertEqual(len(address), 5, "Name, street, postal code, post office and country")
+        self.assertEqual(address[1], '1234567890, PL 123')
+        self.assertEqual(address[3], 'Oulu/Uleåborg')
+        self.assertIn("Meikä,läinen 'Matti'", cells[6])
+
 
 class SingleMemberBillingModelsTest(TestCase):
     fixtures = ['membership_fees.json', 'test_user.json']
@@ -1319,13 +1354,6 @@ class MemberApplicationTest(TestCase):
         self.assertEqual(new.person.first_name, "Yrjö")
 
 
-    def test_do_application_with_short_homepage(self):
-        self.post_data['homepage'] = 'www.kapsi.fi'
-        response = self.client.post('/membership/application/person/', self.post_data)
-        self.assertRedirects(response, '/membership/application/person/success/')
-        new = Membership.objects.latest("id")
-        self.assertEqual(new.person.homepage, "http://www.kapsi.fi")
-
     def test_do_application_with_empty_phone_number(self):
         self.post_data['phone'] = ''
         response = self.client.post('/membership/application/person/', self.post_data)
@@ -1337,20 +1365,6 @@ class MemberApplicationTest(TestCase):
         response = self.client.post('/membership/application/person/', self.post_data)
         self.assertEqual(response.status_code, 200)
         self.assertFormError(response.context['form'], 'sms', _('This field is required.'))
-
-    def test_do_application_with_proper_homepage(self):
-        self.post_data['homepage'] = 'http://www.kapsi.fi'
-        response = self.client.post('/membership/application/person/', self.post_data)
-        self.assertRedirects(response, '/membership/application/person/success/')
-        new = Membership.objects.latest("id")
-        self.assertEqual(new.person.homepage, "http://www.kapsi.fi")
-
-    def test_do_application_with_proper_secure_homepage(self):
-        self.post_data['homepage'] = 'https://www.kapsi.fi'
-        response = self.client.post('/membership/application/person/', self.post_data)
-        self.assertRedirects(response, '/membership/application/person/success/')
-        new = Membership.objects.latest("id")
-        self.assertEqual(new.person.homepage, "https://www.kapsi.fi")
 
     def test_redundant_email_alias(self):
         self.post_data['unix_login'] = 'fnamelname'
@@ -1406,6 +1420,754 @@ class MemberApplicationTest(TestCase):
         alias.delete()
 
 
+class InvoicingDetailsTest(TestCase):
+    fixtures = ['membership_fees.json', 'test_user.json']
+
+    def setUp(self):
+        self.user = User.objects.get(id=1)
+        self.m = create_dummy_member('N', type='O')
+        self.m.organization_registration_number = '1234567-1'
+        self.m.save()
+        self.url = reverse('invoicing_details_edit', args=[self.m.id])
+        self.post = {'channel': 'I', 'einvoice_address': '003712345671', 'einvoice_operator': '003721291126',
+                     'buyer_reference': 'VSK1234'}
+
+    def details(self, **kwargs):
+        return InvoicingDetails(membership=self.m, **kwargs)
+
+    def test_member_without_details_is_fine(self):
+        self.assertFalse(InvoicingDetails.objects.filter(membership=self.m).exists())
+        self.details().full_clean()
+
+    def test_address_and_operator_go_together(self):
+        with self.assertRaises(ValidationError) as cm:
+            self.details(einvoice_address='003712345671').full_clean()
+        self.assertIn('einvoice_operator', cm.exception.message_dict)
+        with self.assertRaises(ValidationError) as cm:
+            self.details(einvoice_operator='NDEAFIHH').full_clean()
+        self.assertIn('einvoice_address', cm.exception.message_dict)
+        self.details(einvoice_address='003712345671', einvoice_operator='NDEAFIHH').full_clean()
+
+    def test_einvoice_channel_needs_address(self):
+        with self.assertRaises(ValidationError) as cm:
+            self.details(channel='I').full_clean()
+        self.assertIn('channel', cm.exception.message_dict)
+
+    def test_einvoice_only_needs_einvoice_channel(self):
+        with self.assertRaises(ValidationError) as cm:
+            self.details(channel='E', einvoice_only=True).full_clean()
+        self.assertIn('einvoice_only', cm.exception.message_dict)
+
+    def test_no_paper_channel(self):
+        with self.assertRaises(ValidationError):
+            self.details(channel='P').full_clean()
+
+    def test_address_format(self):
+        for bad in ['0037', '0037 1234 5671 x!', 'a' * 36]:
+            with self.assertRaises(ValidationError, msg=bad):
+                self.details(einvoice_address=bad, einvoice_operator='NDEAFIHH').full_clean()
+
+    def test_spaces_removed_and_upper_cased(self):
+        d = self.details(einvoice_address='fi12 3456 7890 1234 56', einvoice_operator='ndeafihh')
+        d.full_clean()
+        self.assertEqual(d.einvoice_address, 'FI1234567890123456')
+        self.assertEqual(d.einvoice_operator, 'NDEAFIHH')
+
+    def test_references_are_single_line(self):
+        with self.assertRaises(ValidationError):
+            self.details(buyer_reference='a;b').full_clean()
+        with self.assertRaises(ValidationError):
+            self.details(contact_person='a\nb').full_clean()
+
+    def test_ovt_warning(self):
+        ok = self.details(einvoice_address='003712345671', einvoice_operator='003721291126')
+        self.assertIsNone(ok.einvoice_address_warning())
+        other = self.details(einvoice_address='003776543210', einvoice_operator='003721291126')
+        self.assertIsNotNone(other.einvoice_address_warning())
+        bank = self.details(einvoice_address='FI1234567890123456', einvoice_operator='NDEAFIHH')
+        self.assertIsNone(bank.einvoice_address_warning())
+
+    def test_edit_requires_login(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('login', response['Location'])
+
+    def test_edit_page_creates_details_and_logs(self):
+        self.client.login(username='admin', password='dhtn')
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(InvoicingDetails.objects.filter(membership=self.m).exists(),
+                         "Looking at the page must not create anything")
+        response = self.client.post(self.url, self.post)
+        self.assertRedirects(response, self.url)
+        d = InvoicingDetails.objects.get(membership=self.m)
+        self.assertEqual(d.channel, 'I')
+        self.assertEqual(d.buyer_reference, 'VSK1234')
+        self.assertEqual(d.logs.count(), 1)
+
+        self.post['buyer_reference'] = 'VSK9999'
+        self.client.post(self.url, self.post)
+        d.refresh_from_db()
+        self.assertEqual(d.buyer_reference, 'VSK9999')
+        self.assertEqual(d.logs.count(), 2)
+        self.assertIn("'VSK1234' => 'VSK9999'", d.logs.order_by('-id')[0].change_message)
+
+    def test_edit_page_accepts_codes_with_spaces(self):
+        self.client.login(username='admin', password='dhtn')
+        self.post['einvoice_address'] = '0037 1234 5671'
+        self.post['einvoice_operator'] = 'ndeafihh'
+        self.assertRedirects(self.client.post(self.url, self.post), self.url)
+        d = InvoicingDetails.objects.get(membership=self.m)
+        self.assertEqual((d.einvoice_address, d.einvoice_operator), ('003712345671', 'NDEAFIHH'))
+
+    def test_edit_page_refuses_half_filled(self):
+        self.client.login(username='admin', password='dhtn')
+        del self.post['einvoice_operator']
+        response = self.client.post(self.url, self.post)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(InvoicingDetails.objects.filter(membership=self.m).exists())
+
+    def test_member_page_links(self):
+        self.client.login(username='admin', password='dhtn')
+        response = self.client.get(reverse('membership_edit', args=[self.m.id]))
+        self.assertContains(response, self.url)
+        self.assertContains(response, 'https://tietopalvelu.ytj.fi/?id=1234567-1')
+        self.assertContains(response, 'https://verkkolaskuosoite.fi/client/#/?searchText=1234567-1')
+        self.assertContains(response, 'rel="noreferrer noopener"')
+        self.assertEqual(response['Referrer-Policy'], 'same-origin')
+
+    def test_payment_term(self):
+        other = create_dummy_member('N')
+        for m in (self.m, other):
+            m.preapprove(self.user)
+            m.approve(self.user)
+        self.assertEqual(self.m.bill_days_to_due(), settings.BILL_DAYS_TO_DUE)
+        self.details(payment_term_days=21).save()
+        self.assertEqual(self.m.bill_days_to_due(), 21)
+        makebills()
+
+        def days(membership):
+            bill = Bill.objects.get(billingcycle__membership=membership)
+            return (bill.due_date.date() - bill.created.date()).days
+
+        self.assertEqual(days(self.m), 21)
+        self.assertEqual(days(other), settings.BILL_DAYS_TO_DUE)
+        bill = Bill.objects.get(billingcycle__membership=self.m)
+        self.assertIn(bill.due_date.strftime('%d.%m.%Y'), create_csv())
+
+        with self.assertRaises(ValidationError):
+            self.details(payment_term_days=0).full_clean()
+        with self.assertRaises(ValidationError):
+            self.details(payment_term_days=365).full_clean()
+
+    def test_allocation_warning(self):
+        self.assertIsNone(self.details(buyer_reference='VSK1234', agreement_number='HS-1').allocation_warning())
+        both = self.details(buyer_reference='VSK1234', accounting_reference='TK1234')
+        self.assertIsNotNone(both.allocation_warning())
+        both.save()
+        self.client.login(username='admin', password='dhtn')
+        for attempt in range(2):
+            response = self.client.get(self.url)
+            self.assertEqual(len(response.context['warnings']), 1, "Shown each time the page is opened")
+            self.assertContains(response, 'class="alert"')
+
+    def test_member_details_json(self):
+        info = serializable_membership_info(self.m)
+        self.assertEqual(info['invoicing']['einvoice_address'], '')
+        self.assertEqual(info['invoicing']['billing_email'], self.m.organization.email)
+        self.details(einvoice_address='003712345671', einvoice_operator='003721291126', channel='I',
+                     buyer_reference='<b>VSK</b>').save()
+        c = self.m.organization
+        c.street_address = '1234567890\nPL <123>'
+        c.save()
+        info = serializable_membership_info(self.m)
+        self.assertEqual(info['invoicing']['einvoice_address'], '003712345671')
+        self.assertEqual(info['invoicing']['einvoice_operator'], '003721291126')
+        self.assertEqual(info['invoicing']['buyer_reference'], '&lt;b&gt;VSK&lt;/b&gt;')
+        self.assertEqual(info['contacts']['organization']['street_address'], '1234567890<br />PL &lt;123&gt;')
+        json.dumps(info)
+
+    def test_text_bill_postal_line(self):
+        m = create_dummy_member('N')
+        m.preapprove(self.user)
+        m.approve(self.user)
+        c = m.person
+        c.postal_code, c.post_office = '90100', 'Oulu'
+        c.save()
+        makebills()
+        text = Bill.objects.get(billingcycle__membership=m).render_as_text()
+        self.assertIn('\n90100 OULU ', text)
+
+    def test_bills_have_no_note_for_supporting_members(self):
+        m = create_dummy_member('N', type='S')
+        m.preapprove(self.user)
+        m.approve(self.user)
+        makebills()
+        text = Bill.objects.get(billingcycle__membership=m).render_as_text()
+        self.assertNotIn('Huomio', text)
+
+    def test_deleting_member_deletes_details(self):
+        self.details(einvoice_address='003712345671', einvoice_operator='003721291126', channel='I').save()
+        self.m.delete_membership(self.user)
+        self.assertFalse(InvoicingDetails.objects.filter(membership=self.m).exists())
+
+
+class StreetAddressTest(TestCase):
+    fixtures = ['membership_fees.json', 'test_user.json']
+
+    def test_lines_are_tidied(self):
+        f = StreetAddressField()
+        self.assertEqual(f.clean('Testikatu 1'), 'Testikatu 1')
+        self.assertEqual(f.clean(' 1234567890 \r\n\r\n PL   123 \n'), '1234567890\nPL 123')
+
+    def test_limits(self):
+        f = StreetAddressField()
+        with self.assertRaises(ValidationError):
+            f.clean('a\nb\nc\nd')
+        with self.assertRaises(ValidationError):
+            f.clean('x' * 41)
+        with self.assertRaises(ValidationError):
+            f.clean('')
+
+    def test_contact_edit_keeps_line_break(self):
+        m = create_dummy_member('N', type='O')
+        self.client.login(username='admin', password='dhtn')
+        c = m.organization
+        data = model_to_dict(c)
+        data['street_address'] = '1234567890\r\nPL 123'
+        response = self.client.post(reverse('contact_edit', args=[c.id]), data)
+        self.assertEqual(response.status_code, 302)
+        c.refresh_from_db()
+        self.assertEqual(c.street_address, '1234567890\nPL 123')
+
+    def test_members_own_contact_needs_an_address(self):
+        m = create_dummy_member('N', type='O')
+        self.client.login(username='admin', password='dhtn')
+        data = model_to_dict(m.organization)
+        data.update(street_address='', postal_code='', post_office='')
+        response = self.client.post(reverse('contact_edit', args=[m.organization.id]), data)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('street_address', response.context['form'].errors)
+
+    def test_billing_contact_may_leave_the_address_empty(self):
+        m = create_dummy_member('N', type='O')
+        self.client.login(username='admin', password='dhtn')
+        url = reverse('contact_add', args=['billing_contact', m.id])
+        response = self.client.post(url, {'organization_name': 'Laskutus Oy', 'email': 'laskut@example.com'})
+        self.assertEqual(response.status_code, 302)
+        m.refresh_from_db()
+        self.assertEqual(m.billing_contact.street_address, '')
+        self.assertEqual(m.billing_address_contact(), m.organization)
+
+        data = model_to_dict(m.billing_contact)
+        data.update(street_address='PL 1')
+        response = self.client.post(reverse('contact_edit', args=[m.billing_contact.id]), data)
+        self.assertEqual(response.status_code, 200, "Half an address is refused")
+        data.update(postal_code='00021', post_office='LASKUTUS')
+        response = self.client.post(reverse('contact_edit', args=[m.billing_contact.id]), data)
+        self.assertEqual(response.status_code, 302)
+        m.refresh_from_db()
+        self.assertEqual(m.billing_address_contact(), m.billing_contact)
+
+    def test_contact_needs_a_name(self):
+        m = create_dummy_member('N')
+        self.client.login(username='admin', password='dhtn')
+        url = reverse('contact_add', args=['billing_contact', m.id])
+        response = self.client.post(url, {'email': 'laskut@example.com'})
+        self.assertEqual(response.status_code, 200)
+        m.refresh_from_db()
+        self.assertIsNone(m.billing_contact)
+
+        self.client.post(url, {'last_name': 'Maksaja', 'email': 'laskut@example.com'})
+        m.refresh_from_db()
+        data = model_to_dict(m.billing_contact)
+        data.update(last_name='')
+        response = self.client.post(reverse('contact_edit', args=[m.billing_contact.id]), data)
+        self.assertEqual(response.status_code, 200, "Emptying the name is refused")
+        self.assertEqual(Contact.objects.get(id=m.billing_contact.id).last_name, 'Maksaja')
+
+    def test_remove_billing_and_technical_contact(self):
+        m = create_dummy_member('N')
+        own = m.person
+        billing = Contact.objects.create()   # an empty one, as could be made before
+        tech = Contact.objects.create(last_name='Tekniikka', email='t@example.com')
+        m.billing_contact, m.tech_contact = billing, tech
+        m.save()
+        url = reverse('contact_remove', args=['billing_contact', m.id])
+        self.assertEqual(self.client.get(url).status_code, 302, "Login required")
+        self.client.login(username='admin', password='dhtn')
+        self.assertContains(self.client.get(reverse('membership_edit', args=[m.id])), url)
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertTrue(Contact.objects.filter(id=billing.id).exists(), "Looking does not remove")
+
+        self.assertRedirects(self.client.post(url), reverse('membership_edit', args=[m.id]))
+        m.refresh_from_db()
+        self.assertIsNone(m.billing_contact)
+        self.assertFalse(Contact.objects.filter(id=billing.id).exists())
+        self.assertEqual(m.get_billing_contact(), own)
+        self.assertEqual(m.tech_contact, tech)
+        self.assertEqual(m.logs.count(), 1)
+
+        self.client.post(reverse('contact_remove', args=['tech_contact', m.id]))
+        m.refresh_from_db()
+        self.assertIsNone(m.tech_contact)
+        self.assertEqual(m.person, own)
+        self.assertEqual(self.client.post(url).status_code, 302, "Nothing left to remove is not an error")
+        self.assertEqual(self.client.get('/membership/contacts/remove/person/%d/' % m.id).status_code, 404)
+
+    def test_text_bill_with_two_address_lines(self):
+        m = create_dummy_member('N')
+        m.preapprove(User.objects.get(id=1))
+        m.approve(User.objects.get(id=1))
+        c = m.person
+        c.street_address = '1234567890\nPL 123'
+        c.save()
+        makebills()
+        bill = Bill.objects.get(billingcycle__membership=m)
+        lines = bill.render_as_text().splitlines()
+        first = [i for i, line in enumerate(lines) if line.startswith('1234567890')][0]
+        self.assertIn('Laskunnumero', lines[first])
+        self.assertEqual(lines[first + 1], 'PL 123')
+        self.assertIn('Eräpäivä', lines[first + 2])
+
+
+class OrganizationApplicationTest(TestCase):
+    fixtures = ['membership_fees.json', 'test_user.json']
+
+    FORM = '/membership/application/organization/'
+    REVIEW = '/membership/application/organization/review/'
+    SAVE = '/membership/application/organization/save/'
+    SUCCESS = '/membership/application/organization/success/'
+
+    def setUp(self):
+        self.post_data = {
+            "organization_name": "Esimerkkiyhdistys ry",
+            "organization_registration_number": "1234567-1",
+            "municipality": "Oulu",
+            "street_address": "Esimerkkikatu 1",
+            "postal_code": "90100",
+            "post_office": "Oulu",
+            "country": "Suomi",
+            "email": "hallitus@example.com",
+            "extra_info": "",
+            "billing_email": "hallitus@example.com",
+            "sms": "+358401234567",
+            "unix_login": "esimerkki",
+        }
+
+    def apply(self, **changes):
+        self.post_data.update(changes)
+        response = self.client.post(self.FORM, self.post_data)
+        self.assertRedirects(response, self.REVIEW)
+        self.assertEqual(Membership.objects.count(), 0, "Nothing is saved before the confirmation")
+        response = self.client.post(self.SAVE)
+        self.assertRedirects(response, self.SUCCESS)
+        return Membership.objects.get()
+
+    def assertFormError_(self, field, **changes):
+        self.post_data.update(changes)
+        response = self.client.post(self.FORM, self.post_data)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(field, response.context['form'].errors)
+        self.assertEqual(Membership.objects.count(), 0)
+
+    def test_form_page(self):
+        response = self.client.get(self.FORM)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'public_memberlist')
+        self.assertNotContains(response, 'name="phone"')
+        self.assertContains(response, 'name="einvoice_address"')
+
+    def test_minimal_application(self):
+        m = self.apply()
+        self.assertEqual((m.type, m.status), ('O', 'N'))
+        self.assertEqual(m.organization_registration_number, '1234567-1')
+        self.assertFalse(m.public_memberlist)
+        self.assertEqual(m.organization.organization_name, 'Esimerkkiyhdistys ry')
+        self.assertEqual(m.organization.sms, '+358401234567')
+        self.assertEqual(m.organization.phone, '')
+        self.assertIsNone(m.billing_contact, "Same e-mail and no invoicing address: no billing contact")
+        self.assertIsNone(m.tech_contact)
+        self.assertEqual(m.invoicing_details.channel, 'E')
+        self.assertEqual([s.servicetype.servicetype for s in Service.objects.filter(owner=m)], ['UNIX account'])
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn('1234567-1', mail.outbox[0].body)
+        self.assertIn('hallitus@example.com', mail.outbox[0].to[0])
+
+    def test_session_cleared_and_second_send_refused(self):
+        self.apply()
+        self.assertNotIn('organization_application', self.client.session)
+        response = self.client.post(self.SAVE)
+        self.assertRedirects(response, self.FORM)
+        self.assertEqual(Membership.objects.count(), 1)
+
+    def test_review_page_is_read_only_and_shows_details(self):
+        self.client.post(self.FORM, self.post_data)
+        response = self.client.get(self.REVIEW)
+        self.assertContains(response, 'Esimerkkiyhdistys ry')
+        self.assertContains(response, '1234567-1')
+        self.assertNotContains(response, '<input type="text"')
+        self.assertContains(response, 'Esimerkkikatu 1<br>90100 Oulu')
+        self.assertEqual(Membership.objects.count(), 0)
+
+    def test_review_page_shows_invoicing_as_one_section(self):
+        self.post_data.update(einvoice_address='003712345671', einvoice_operator='003721291126',
+                              buyer_reference='VSK1234', billing_street_address='PL 123',
+                              billing_postal_code='00021', billing_post_office='LASKUTUS')
+        self.client.post(self.FORM, self.post_data)
+        sections = self.client.get(self.REVIEW).context['sections']
+        self.assertEqual([section['key'] for section in sections],
+                         ['organization', 'address', 'contact', 'invoicing', 'login'])
+        values = [row['value'] for row in sections[3]['rows']]
+        self.assertEqual(values[0], 'hallitus@example.com')
+        self.assertEqual(values[2:], ['003712345671', '003721291126', 'VSK1234', 'PL 123\n00021 LASKUTUS'])
+
+    def test_review_page_leaves_out_empty_sections_and_lists_services(self):
+        self.post_data.update(mysql_database='on', login_vhost='on')
+        self.client.post(self.FORM, self.post_data)
+        response = self.client.get(self.REVIEW)
+        keys = [section['key'] for section in response.context['sections']]
+        self.assertEqual(keys, ['organization', 'address', 'contact', 'invoicing', 'login', 'services'])
+        services = response.context['sections'][-1]['rows'][0]['value']
+        self.assertEqual(len(services.splitlines()), 2)
+
+    def test_review_without_application_goes_to_form(self):
+        self.assertRedirects(self.client.get(self.REVIEW), self.FORM)
+        self.assertRedirects(self.client.post(self.SAVE), self.FORM)
+
+    def test_get_does_not_save(self):
+        self.client.post(self.FORM, self.post_data)
+        self.assertRedirects(self.client.get(self.SAVE), self.REVIEW)
+        self.assertEqual(Membership.objects.count(), 0)
+
+    def test_going_back_keeps_the_details(self):
+        self.client.post(self.FORM, self.post_data)
+        response = self.client.get(self.FORM)
+        self.assertContains(response, 'value="Esimerkkiyhdistys ry"')
+
+    def test_einvoice(self):
+        m = self.apply(einvoice_address='0037 1234 5671', einvoice_operator='003721291126',
+                       buyer_reference='VSK1234', contact_person='Raha Stonhoitaja')
+        d = m.invoicing_details
+        self.assertEqual((d.channel, d.einvoice_address, d.einvoice_operator),
+                         ('I', '003712345671', '003721291126'))
+        self.assertEqual((d.buyer_reference, d.contact_person), ('VSK1234', 'Raha Stonhoitaja'))
+        self.assertIn('003712345671', mail.outbox[0].body)
+
+    def test_references_saved_also_for_email_bills(self):
+        m = self.apply(order_number='V12345678')
+        self.assertEqual((m.invoicing_details.channel, m.invoicing_details.order_number), ('E', 'V12345678'))
+
+    def test_ovt_of_another_business_id_is_a_warning_only(self):
+        self.post_data.update(einvoice_address='003776543210', einvoice_operator='003721291126')
+        self.assertRedirects(self.client.post(self.FORM, self.post_data), self.REVIEW)
+        response = self.client.get(self.REVIEW)
+        self.assertEqual(len(response.context['warnings']), 1)
+        self.assertContains(response, 'class="review-warning"')
+
+    def test_several_allocation_references_is_a_warning_only(self):
+        self.post_data.update(buyer_reference='VSK1234', order_number='V12345678')
+        self.assertRedirects(self.client.post(self.FORM, self.post_data), self.REVIEW)
+        response = self.client.get(self.REVIEW)
+        self.assertEqual(len(response.context['warnings']), 1)
+        self.assertRedirects(self.client.post(self.SAVE), self.SUCCESS)
+        self.post_data.update(order_number='', agreement_number='HS-1', unix_login='toinen')
+        self.client.post(self.FORM, self.post_data)
+        self.assertEqual(self.client.get(self.REVIEW).context['warnings'], [],
+                         "The agreement number is not allocation data")
+
+    def test_billing_email_makes_billing_contact(self):
+        m = self.apply(billing_email='laskut@example.com')
+        b = m.billing_contact
+        self.assertEqual((b.organization_name, b.email, b.sms),
+                         ('Esimerkkiyhdistys ry', 'laskut@example.com', '+358401234567'))
+        self.assertEqual((b.street_address, b.postal_code, b.post_office), ('', '', ''),
+                         "The organization's address is kept in one place only")
+        self.assertEqual(m.get_billing_contact(), b)
+        self.assertEqual(m.billing_address_contact(), m.organization)
+        self.assertIsNone(m.tech_contact)
+
+    def test_address_is_stored_once_and_bills_follow_it(self):
+        m = self.apply(billing_email='laskut@example.com', tech_name='Ylläpito',
+                       tech_email='yllapito@example.com')
+        self.assertEqual(Contact.objects.filter(street_address='Esimerkkikatu 1').count(), 1)
+        self.assertEqual(m.tech_contact.street_address, '')
+        user = User.objects.get(id=1)
+        m.preapprove(user)
+        m.approve(user)
+        makebills()
+        bill = Bill.objects.get(billingcycle__membership=m)
+        self.assertIn('Esimerkkikatu 1', bill.render_as_text())
+        self.assertIn('90100', bill.render_as_text())
+
+        organization = m.organization
+        organization.street_address = 'Uusikatu 2'
+        organization.save()
+        bill = Bill.objects.get(pk=bill.pk)
+        self.assertIn('Uusikatu 2', bill.render_as_text())
+        self.assertIn('Uusikatu 2', create_csv())
+
+    def test_billing_address_makes_billing_contact(self):
+        m = self.apply(billing_street_address='1234567890\r\nPL 123', billing_postal_code='00021',
+                       billing_post_office='LASKUTUS')
+        b = m.billing_contact
+        self.assertEqual((b.street_address, b.postal_code, b.post_office),
+                         ('1234567890\nPL 123', '00021', 'LASKUTUS'))
+        self.assertEqual(b.email, 'hallitus@example.com')
+        self.assertEqual(m.organization.street_address, 'Esimerkkikatu 1')
+        self.assertEqual(m.billing_address_contact(), b)
+
+    def test_technical_contact(self):
+        m = self.apply(tech_name='Teemu Teekkari', tech_email='teemu@example.com')
+        self.assertEqual((m.tech_contact.first_name, m.tech_contact.last_name, m.tech_contact.email),
+                         ('Teemu', 'Teekkari', 'teemu@example.com'))
+
+    def test_technical_contact_can_be_a_role(self):
+        m = self.apply(tech_name='Ylläpito', tech_email='yllapito@example.com')
+        self.assertEqual(m.tech_contact.name(), 'Ylläpito')
+
+    def test_services(self):
+        m = self.apply(mysql_database='on', postgresql_database='on', login_vhost='on')
+        self.assertEqual(sorted(s.servicetype.servicetype for s in Service.objects.filter(owner=m)),
+                         ['MySQL database', 'PostgreSQL database', 'UNIX account', 'WWW vhost'])
+
+    def test_validation(self):
+        self.assertFormError_('organization_registration_number', organization_registration_number='1234567-8')
+        self.post_data['organization_registration_number'] = '1234567-1'
+        self.assertFormError_('einvoice_operator', einvoice_address='003712345671')
+        self.assertFormError_('einvoice_address', einvoice_address='', einvoice_operator='NDEAFIHH')
+        self.post_data['einvoice_operator'] = ''
+        self.assertFormError_('billing_postal_code', billing_street_address='PL 1')
+        self.post_data['billing_street_address'] = ''
+        self.assertFormError_('tech_email', tech_name='Ylläpito')
+        self.post_data['tech_name'] = ''
+        self.assertFormError_('sms', sms='')
+        self.post_data['sms'] = '+358401234567'
+        self.assertFormError_('billing_email', billing_email='')
+        self.post_data['billing_email'] = 'hallitus@example.com'
+        self.assertFormError_('postal_code', postal_code='9010')
+        self.post_data['postal_code'] = '90100'
+        self.assertFormError_('buyer_reference', buyer_reference='a;b')
+
+    def test_login_taken_before_confirmation(self):
+        self.client.post(self.FORM, self.post_data)
+        other = create_dummy_member('N')
+        Alias(owner=other, name='esimerkki', account=True).save()
+        self.assertRedirects(self.client.post(self.SAVE), self.FORM)
+        self.assertEqual(Membership.objects.filter(type='O').count(), 0)
+
+    def test_text_bill_prints_organization_name_once(self):
+        m = self.apply(billing_email='laskut@example.com')
+        user = User.objects.get(id=1)
+        m.preapprove(user)
+        m.approve(user)
+        makebills()
+        text = Bill.objects.get(billingcycle__membership=m).render_as_text()
+        self.assertEqual(text.count('Esimerkkiyhdistys ry'), 1)
+
+
+class SupportingOrganizationApplicationTest(TestCase):
+    fixtures = ['membership_fees.json', 'test_user.json']
+
+    FORM = '/membership/application/supporting/organization/'
+    REVIEW = FORM + 'review/'
+    SAVE = FORM + 'save/'
+    SUCCESS = FORM + 'success/'
+
+    def setUp(self):
+        self.post_data = {
+            "organization_name": "Esimerkki Oy",
+            "organization_registration_number": "1234567-1",
+            "municipality": "Oulu",
+            "street_address": "Esimerkkikatu 1",
+            "postal_code": "90100",
+            "post_office": "Oulu",
+            "country": "Suomi",
+            "email": "toimisto@example.com",
+            "billing_email": "toimisto@example.com",
+        }
+
+    def apply(self, **changes):
+        self.post_data.update(changes)
+        self.assertRedirects(self.client.post(self.FORM, self.post_data), self.REVIEW)
+        self.assertEqual(Membership.objects.count(), 0)
+        self.assertEqual(self.client.get(self.REVIEW).status_code, 200)
+        self.assertRedirects(self.client.post(self.SAVE), self.SUCCESS)
+        return Membership.objects.get()
+
+    def test_form_has_no_account_sections(self):
+        response = self.client.get(self.FORM)
+        self.assertEqual(response.status_code, 200)
+        for name in ['unix_login', 'tech_name', 'mysql_database', 'public_memberlist']:
+            self.assertNotContains(response, 'name="%s"' % name)
+        self.assertContains(response, 'name="einvoice_address"')
+
+    def test_application(self):
+        m = self.apply()
+        self.assertEqual((m.type, m.status), ('S', 'N'))
+        self.assertIsNone(m.person)
+        self.assertEqual(m.organization.organization_name, 'Esimerkki Oy')
+        self.assertEqual(m.organization.sms, '')
+        self.assertEqual(m.organization_registration_number, '1234567-1')
+        self.assertEqual(m.invoicing_details.channel, 'E')
+        self.assertEqual(Alias.objects.count(), 0)
+        self.assertEqual(Service.objects.count(), 0)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertNotIn('Pyydetyt jäsenpalvelut', mail.outbox[0].body)
+        self.assertNotIn('supporting_organization_application', self.client.session)
+
+    def test_einvoice_and_billing_contact(self):
+        m = self.apply(einvoice_address='003712345671', einvoice_operator='003721291126',
+                       billing_email='laskut@example.com', sms='0401234567')
+        self.assertEqual(m.invoicing_details.channel, 'I')
+        self.assertEqual(m.billing_contact.email, 'laskut@example.com')
+        self.assertEqual(m.billing_contact.sms, '0401234567')
+
+    def test_business_id_is_required(self):
+        self.post_data['organization_registration_number'] = ''
+        response = self.client.post(self.FORM, self.post_data)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('organization_registration_number', response.context['form'].errors)
+
+    def test_does_not_mix_with_the_organization_member_form(self):
+        self.client.post(self.FORM, self.post_data)
+        self.assertRedirects(self.client.get('/membership/application/organization/review/'),
+                             '/membership/application/organization/')
+
+    def test_approval_and_bill(self):
+        m = self.apply()
+        user = User.objects.get(id=1)
+        mail.outbox = []
+        m.preapprove(user)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertNotIn('Pyydetyt jäsenpalvelut', mail.outbox[0].body)
+        m.approve(user)
+        makebills()
+        bill = Bill.objects.get(billingcycle__membership=m)
+        text = bill.render_as_text()
+        self.assertNotIn('c/o', text)
+        self.assertIn('Esimerkki Oy', text)
+        self.assertIn('Kannatusjäsen', text)
+
+
+class SupportingPersonApplicationTest(TestCase):
+    fixtures = ['membership_fees.json', 'test_user.json']
+
+    FORM = '/membership/application/supporting/person/'
+    REVIEW = FORM + 'review/'
+    SAVE = FORM + 'save/'
+    SUCCESS = FORM + 'success/'
+
+    def setUp(self):
+        self.post_data = {
+            "first_name": "Yrjö",
+            "given_names": "Yrjö Kapsi",
+            "last_name": "Äikäs",
+            "municipality": "Vaasa",
+            "nationality": "Suomi",
+            "street_address": "Vasagatan 9",
+            "postal_code": "65100",
+            "post_office": "VAASA",
+            "country": "Suomi",
+            "email": "yrjo@example.com",
+        }
+
+    def apply(self, **changes):
+        self.post_data.update(changes)
+        self.assertRedirects(self.client.post(self.FORM, self.post_data), self.REVIEW)
+        self.assertEqual(Membership.objects.count(), 0)
+        self.assertContains(self.client.get(self.REVIEW), 'Vasagatan 9<br>65100 VAASA')
+        self.assertRedirects(self.client.post(self.SAVE), self.SUCCESS)
+        return Membership.objects.get()
+
+    def test_form_asks_only_what_is_needed(self):
+        response = self.client.get(self.FORM)
+        self.assertEqual(response.status_code, 200)
+        for name in ['birth_year', 'unix_login', 'phone', 'homepage', 'email_forward', 'poll',
+                     'organization_registration_number', 'einvoice_address']:
+            self.assertNotContains(response, 'name="%s"' % name)
+
+    def test_application(self):
+        m = self.apply()
+        self.assertEqual((m.type, m.status), ('S', 'N'))
+        self.assertIsNone(m.organization)
+        self.assertEqual((m.person.first_name, m.person.last_name), ('Yrjö', 'Äikäs'))
+        self.assertEqual((m.municipality, m.nationality), ('Vaasa', 'Suomi'))
+        self.assertIsNone(m.birth_year)
+        self.assertEqual((m.person.sms, m.person.phone), ('', ''))
+        self.assertFalse(InvoicingDetails.objects.exists())
+        self.assertEqual(Alias.objects.count(), 0)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn('Äikäs', mail.outbox[0].body)
+
+    def test_mobile_number_is_optional_and_saved(self):
+        m = self.apply(sms='040 123 4567')
+        self.assertEqual((m.person.sms, m.person.phone), ('0401234567', '0401234567'))
+
+    def test_validation(self):
+        self.post_data['postal_code'] = '6510'
+        response = self.client.post(self.FORM, self.post_data)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('postal_code', response.context['form'].errors)
+
+    def test_approval_and_bill(self):
+        m = self.apply()
+        user = User.objects.get(id=1)
+        m.preapprove(user)
+        m.approve(user)
+        makebills()
+        text = Bill.objects.get(billingcycle__membership=m).render_as_text()
+        self.assertIn('Äikäs', text)
+        self.assertIn('Kannatusjäsen', text)
+
+
+class SupportingMemberModelTest(TestCase):
+    fixtures = ['membership_fees.json', 'test_user.json']
+
+    def test_supporting_member_is_a_person_or_an_organization(self):
+        person = create_dummy_member('N', type='S')
+        self.assertIsNotNone(person.person)
+        organization = create_dummy_member('N', type='O')
+        organization.type = 'S'
+        organization.save()
+        self.assertIsNotNone(organization.organization)
+
+    def test_other_types_keep_their_contact_kind(self):
+        organization = create_dummy_member('N', type='O')
+        organization.type = 'P'
+        self.assertRaises(ValidationError, organization.save)
+        person = create_dummy_member('N')
+        person.type = 'O'
+        self.assertRaises(ValidationError, person.save)
+
+    def test_membership_type_page_links(self):
+        response = self.client.get('/membership/application/')
+        self.assertContains(response, '/membership/application/supporting/person/')
+        self.assertContains(response, '/membership/application/supporting/organization/')
+
+    def test_edit_page_shows_birth_year_for_a_supporting_person(self):
+        self.client.login(username='admin', password='dhtn')
+        person = create_dummy_member('N', type='S')
+        response = self.client.get(reverse('membership_edit', args=[person.id]))
+        self.assertNotContains(response, 'type="hidden" name="birth_year"')
+        organization = create_dummy_member('N', type='O')
+        organization.type = 'S'
+        organization.save()
+        response = self.client.get(reverse('membership_edit', args=[organization.id]))
+        self.assertContains(response, 'type="hidden" name="birth_year"')
+
+
+class PersonApplicationMemberListTest(TestCase):
+    fixtures = ['membership_fees.json', 'test_user.json']
+
+    def test_no_member_list_question(self):
+        response = self.client.get('/membership/application/person/')
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'public_memberlist')
+        self.assertNotContains(response, 'name="homepage"')
+        self.assertNotContains(response, 'name="poll"')
+
+
 class PhoneNumberFieldTest(TestCase):
     def setUp(self):
         self.field = PhoneNumberField()
@@ -1446,8 +2208,17 @@ class OrganizationRegistrationTest(TestCase):
         self.field = OrganizationRegistrationNumber()
 
     def test_valid(self):
-        self.assertEqual("12345678", self.field.clean("12345678"))
-        self.assertEqual("1234567-8", self.field.clean("1234567-8"))
+        self.assertEqual("1234567-1", self.field.clean("12345671"))
+        self.assertEqual("1234567-1", self.field.clean("1234567-1"))
+        self.assertEqual("1234567-1", self.field.clean(" 1234567-1 "))
+        self.assertEqual("0102788-9", self.field.clean("0102788-9"))
+        self.assertEqual("2447894-9", self.field.clean("2447894-9"))
+
+    def test_wrong_check_digit(self):
+        self.assertRaises(ValidationError, self.field.clean, "1234567-8")
+        self.assertRaises(ValidationError, self.field.clean, "2447894-8")
+        # A remainder of one has no valid check digit at all
+        self.assertRaises(ValidationError, self.field.clean, "1000003-1")
 
     def test_invalid(self):
         self.assertRaises(ValidationError, self.field.clean, "str")
@@ -1668,6 +2439,436 @@ class MemberDissociationRequestedTest(TestCase):
         m.request_dissociation(self.user)
         m.dissociate(self.user)
         self.assertRaises(MembershipOperationError, m.request_dissociation, self.user)
+
+
+class DissociationAtPaidPeriodEndTest(TestCase):
+    fixtures = ['membership_fees.json', 'test_user.json']
+
+    def setUp(self):
+        self.user = User.objects.get(id=1)
+        self.client.login(username='admin', password='dhtn')
+
+    def approved_member(self):
+        m = create_dummy_member('N')
+        m.preapprove(self.user)
+        m.approve(self.user)
+        return m
+
+    def member_with_cycle(self, is_paid=True, start_days_ago=100):
+        """An approved member whose current cycle started some days ago."""
+        m = self.approved_member()
+        start = datetime.now() - timedelta(days=start_days_ago)
+        cycle = BillingCycle.objects.create(membership=m, start=start, end=start + timedelta(days=365),
+                                            sum=Decimal('40.00'), is_paid=is_paid)
+        Bill.objects.create(billingcycle=cycle, due_date=start + timedelta(days=14))
+        return m, cycle
+
+    def add_next_cycle(self, cycle, is_paid=False):
+        """The cycle makebills creates during the last month of the current one."""
+        next_cycle = BillingCycle.objects.create(membership=cycle.membership, start=cycle.end,
+                                                 end=cycle.end + timedelta(days=365),
+                                                 sum=Decimal('40.00'), is_paid=is_paid)
+        Bill.objects.create(billingcycle=next_cycle, due_date=datetime.now() + timedelta(days=14))
+        return next_cycle
+
+    def make_pending_date_pass(self, m):
+        Membership.objects.filter(pk=m.pk).update(dissociation_pending_until=datetime.now() - timedelta(days=1))
+        m.refresh_from_db()
+
+    def test_waits_for_the_end_of_the_current_cycle(self):
+        m, cycle = self.member_with_cycle()
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        self.assertEqual(m.status, STATUS_DIS_REQUESTED)
+        self.assertIsNotNone(m.dissociation_requested)
+        self.assertEqual(m.dissociation_pending_until, cycle.end)
+        self.assertEqual(m.dissociation_pending(), cycle.end)
+
+    def test_uses_current_cycle_when_next_one_is_already_billed(self):
+        m, cycle = self.member_with_cycle(start_days_ago=350)
+        self.add_next_cycle(cycle)
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        self.assertEqual(m.dissociation_pending_until, cycle.end)
+
+    def test_refused_when_current_cycle_is_unpaid(self):
+        m, cycle = self.member_with_cycle(is_paid=False)
+        self.assertTrue(m.has_unpaid_bills())
+        self.assertIsNone(m.paid_period_end())
+        self.assertRaises(MembershipOperationError, m.request_dissociation, self.user, at_paid_period_end=True)
+        self.assertEqual(Membership.objects.get(pk=m.pk).status, 'A')
+
+    def test_refused_when_an_earlier_cycle_is_unpaid(self):
+        m, cycle = self.member_with_cycle()
+        BillingCycle.objects.create(membership=m, start=cycle.start - timedelta(days=365), end=cycle.start,
+                                    sum=Decimal('40.00'), is_paid=False)
+        self.assertRaises(MembershipOperationError, m.request_dissociation, self.user, at_paid_period_end=True)
+
+    def test_cancelled_bill_does_not_count_as_unpaid(self):
+        m, cycle = self.member_with_cycle()
+        old = BillingCycle.objects.create(membership=m, start=cycle.start - timedelta(days=365), end=cycle.start,
+                                          sum=Decimal('40.00'), is_paid=False)
+        old_bill = Bill.objects.create(billingcycle=old, due_date=old.start + timedelta(days=14))
+        CancelledBill.objects.create(bill=old_bill)
+        self.assertFalse(m.has_unpaid_bills())
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        self.assertEqual(m.dissociation_pending_until, cycle.end)
+
+    def test_refused_without_a_current_cycle(self):
+        m = self.approved_member()
+        self.assertRaises(MembershipOperationError, m.request_dissociation, self.user, at_paid_period_end=True)
+        self.assertEqual(Membership.objects.get(pk=m.pk).status, 'A')
+
+    def test_immediate_request_is_not_pending(self):
+        m, cycle = self.member_with_cycle(is_paid=False)
+        m.request_dissociation(self.user)
+        self.assertIsNone(m.dissociation_pending_until)
+        self.assertIsNone(m.dissociation_pending())
+
+    def test_not_pending_after_the_date(self):
+        m, cycle = self.member_with_cycle()
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        self.make_pending_date_pass(m)
+        self.assertIsNone(m.dissociation_pending())
+
+    def test_cannot_dissociate_before_the_date(self):
+        m, cycle = self.member_with_cycle()
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        self.assertRaises(MembershipOperationError, m.dissociate, self.user)
+        self.assertEqual(Membership.objects.get(pk=m.pk).status, STATUS_DIS_REQUESTED)
+
+    def test_can_dissociate_after_the_date(self):
+        m, cycle = self.member_with_cycle()
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        self.make_pending_date_pass(m)
+        m.dissociate(self.user)
+        self.assertEqual(m.status, 'I')
+
+    def test_nobody_is_dissociated_automatically(self):
+        m, cycle = self.member_with_cycle()
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        self.make_pending_date_pass(m)
+        makebills()
+        self.assertEqual(Membership.objects.get(pk=m.pk).status, STATUS_DIS_REQUESTED)
+
+    def test_next_bill_is_cancelled_at_dissociation(self):
+        m, cycle = self.member_with_cycle(start_days_ago=350)
+        next_cycle = self.add_next_cycle(cycle)
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        self.assertFalse(next_cycle.is_cancelled())
+        self.make_pending_date_pass(m)
+        m.dissociate(self.user)
+        self.assertTrue(BillingCycle.objects.get(pk=next_cycle.pk).is_cancelled())
+
+    def test_cancelling_the_request_clears_the_date(self):
+        m, cycle = self.member_with_cycle()
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        m.cancel_dissociation_request(self.user)
+        self.assertEqual(m.status, 'A')
+        self.assertIsNone(m.dissociation_pending_until)
+
+    def test_view_requests_at_paid_period_end(self):
+        m, cycle = self.member_with_cycle()
+        url = '/membership/memberships/request_dissociation/%s/' % m.id
+        self.assertContains(self.client.get(url), 'value="paid_period_end"')
+        response = self.client.post(url, {'when': 'paid_period_end', 'confirm': True})
+        self.assertRedirects(response, '/membership/memberships/edit/%s/' % m.id)
+        m.refresh_from_db()
+        self.assertEqual(m.status, STATUS_DIS_REQUESTED)
+        self.assertEqual(m.dissociation_pending_until, cycle.end)
+
+    def test_view_requests_right_away(self):
+        m, cycle = self.member_with_cycle()
+        url = '/membership/memberships/request_dissociation/%s/' % m.id
+        self.client.post(url, {'when': 'now', 'confirm': True})
+        m.refresh_from_db()
+        self.assertEqual(m.status, STATUS_DIS_REQUESTED)
+        self.assertIsNone(m.dissociation_pending_until)
+
+    def test_view_requires_confirmation(self):
+        m, cycle = self.member_with_cycle()
+        url = '/membership/memberships/request_dissociation/%s/' % m.id
+        self.client.post(url, {'when': 'paid_period_end'})
+        self.assertEqual(Membership.objects.get(pk=m.pk).status, 'A')
+
+    def test_view_does_not_offer_the_option_with_unpaid_bills(self):
+        m, cycle = self.member_with_cycle(is_paid=False)
+        url = '/membership/memberships/request_dissociation/%s/' % m.id
+        self.assertNotContains(self.client.get(url), 'value="paid_period_end"')
+        self.client.post(url, {'when': 'paid_period_end', 'confirm': True})
+        self.assertEqual(Membership.objects.get(pk=m.pk).status, 'A')
+
+    def test_list_shows_pending_request_outside_the_cart(self):
+        pending, cycle = self.member_with_cycle()
+        pending.request_dissociation(self.user, at_paid_period_end=True)
+        ready, cycle = self.member_with_cycle()
+        ready.request_dissociation(self.user)
+        response = self.client.get('/membership/memberships/dissociation_requested/')
+        self.assertContains(response, '<li class="list_item dissociation_pending" id="%s">' % pending.id)
+        self.assertContains(response, '<li class="list_item disassociatable" id="%s">' % ready.id)
+
+    def test_list_works_with_requests_made_before_the_date_existed(self):
+        m = self.approved_member()
+        m.request_dissociation(self.user)
+        self.assertIsNone(m.dissociation_pending_until)
+        response = self.client.get('/membership/memberships/dissociation_requested/')
+        self.assertContains(response, '<li class="list_item disassociatable" id="%s">' % m.id)
+
+    def test_plain_list_leaves_out_pending_requests_until_the_date(self):
+        pending, cycle = self.member_with_cycle()
+        pending.request_dissociation(self.user, at_paid_period_end=True)
+        ready, cycle = self.member_with_cycle()
+        ready.request_dissociation(self.user)
+        url = '/membership/memberships/dissociation_requested-plain/'
+        response = self.client.get(url)
+        self.assertContains(response, '#%s ' % ready.id)
+        self.assertNotContains(response, '#%s ' % pending.id)
+        self.make_pending_date_pass(pending)
+        self.assertContains(self.client.get(url), '#%s ' % pending.id)
+
+    def test_cart_request_cannot_dissociate_before_the_date(self):
+        m, cycle = self.member_with_cycle()
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        response = self.client.post('/membership/handle_json/',
+                                    json.dumps({"requestType": "DISASSOCIATE", "payload": m.id}),
+                                    content_type='application/json')
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(Membership.objects.get(pk=m.pk).status, STATUS_DIS_REQUESTED)
+
+    def test_member_page_hides_dissociate_link_while_pending(self):
+        m, cycle = self.member_with_cycle()
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        response = self.client.get('/membership/memberships/edit/%s/' % m.id)
+        self.assertNotContains(response, '/membership/memberships/dissociate/%s/' % m.id)
+        self.assertNotContains(response, 'name="dissociation_pending_until"')
+
+
+class DissociationReminderTest(TestCase):
+    """A member who asked long ago to leave when the paid period ends is
+    reminded of it once, shortly before that day."""
+    fixtures = ['membership_fees.json', 'test_user.json']
+
+    def setUp(self):
+        self.user = User.objects.get(id=1)
+        self.client.login(username='admin', password='dhtn')
+
+    def waiting_member(self, requested_days_before=200, days_left=44):
+        """A member whose dissociation waits for a day `days_left` days ahead
+        and was requested `requested_days_before` days before that day."""
+        m = create_dummy_member('N')
+        m.preapprove(self.user)
+        m.approve(self.user)
+        mail.outbox = []
+        end = datetime.now() + timedelta(days=days_left, hours=1)
+        cycle = BillingCycle.objects.create(membership=m, start=end - timedelta(days=365), end=end,
+                                            sum=Decimal('40.00'), is_paid=True)
+        Bill.objects.create(billingcycle=cycle, due_date=cycle.start + timedelta(days=14))
+        mail.outbox = []
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        Membership.objects.filter(pk=m.pk).update(
+            dissociation_requested=end - timedelta(days=requested_days_before))
+        m.refresh_from_db()
+        return m
+
+    def test_billing_gets_a_copy_of_the_reminder(self):
+        m = self.waiting_member()
+        with self.settings(BILLING_CC_EMAIL='laskutus-kopio@example.com'):
+            makebills()
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [m.email_to()])
+        self.assertEqual(mail.outbox[0].bcc, ['laskutus-kopio@example.com'])
+        self.assertEqual(mail.outbox[0].extra_headers['CC'], 'laskutus-kopio@example.com')
+
+    def test_reminded_once_when_the_day_is_near(self):
+        m = self.waiting_member()
+        self.assertTrue(m.dissociation_reminder_due())
+        makebills()
+        self.assertEqual(len(mail.outbox), 1)
+        message = mail.outbox[0]
+        # The last day of the paid period, the same day the bill shows
+        end = BillingCycle.objects.get(membership=m).end_date()
+        self.assertEqual(end, (m.dissociation_pending_until - timedelta(days=1)).date())
+        self.assertEqual(message.to, [m.email_to()])
+        self.assertEqual(message.from_email, settings.BILLING_FROM_EMAIL)
+        self.assertEqual(message.subject, 'Muistutus: Kapsin jäsenyytesi päättyy %d.%d.%d' % (
+            end.day, end.month, end.year))
+        self.assertEqual(message.bcc, [])
+        self.assertNotIn('CC', message.extra_headers)
+        self.assertIn('päättyy %d.%d.%d.' % (end.day, end.month, end.year), message.body)
+        self.assertIn('(jäsennumero %d)' % m.id, message.body)
+        # How to take the request back: the billing address
+        self.assertIn('jatkaa jäsenenä', message.body)
+        self.assertIn(parseaddr(settings.BILLING_FROM_EMAIL)[1], message.body)
+        m.refresh_from_db()
+        self.assertIsNotNone(m.dissociation_reminder_sent)
+        self.assertFalse(m.dissociation_reminder_due())
+        # Nothing else changed, and the next runs are silent
+        self.assertEqual(m.status, STATUS_DIS_REQUESTED)
+        self.assertEqual(m.dissociation_pending_until, BillingCycle.objects.get(membership=m).end)
+        makebills()
+        makebills()
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_not_reminded_before_the_reminder_day(self):
+        m = self.waiting_member(days_left=46)
+        self.assertFalse(m.dissociation_reminder_due())
+        self.assertEqual(m.dissociation_reminder_planned().date(),
+                         (m.dissociation_pending_until - timedelta(days=45)).date())
+        makebills()
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertIsNone(Membership.objects.get(pk=m.pk).dissociation_reminder_sent)
+
+    def test_not_reminded_of_a_request_made_shortly_before(self):
+        # Exactly 120 days is not "over 120 days"
+        for days in (30, 119, 120):
+            m = self.waiting_member(requested_days_before=days, days_left=20)
+            self.assertIsNone(m.dissociation_reminder_planned(), days)
+            self.assertFalse(m.dissociation_reminder_due(), days)
+        makebills()
+        self.assertEqual(len(mail.outbox), 0)
+        m = self.waiting_member(requested_days_before=121, days_left=20)
+        self.assertTrue(m.dissociation_reminder_due())
+        makebills()
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_reminded_late_when_the_reminder_day_was_missed(self):
+        m = self.waiting_member(days_left=3)
+        makebills()
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_not_reminded_after_the_paid_period_has_ended(self):
+        m = self.waiting_member()
+        Membership.objects.filter(pk=m.pk).update(dissociation_pending_until=datetime.now() - timedelta(days=1))
+        makebills()
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_not_reminded_of_a_request_that_does_not_wait(self):
+        m = create_dummy_member('N')
+        m.preapprove(self.user)
+        m.approve(self.user)
+        m.request_dissociation(self.user)
+        Membership.objects.filter(pk=m.pk).update(dissociation_requested=datetime.now() - timedelta(days=300))
+        mail.outbox = []
+        makebills()
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_days_come_from_the_settings(self):
+        m = self.waiting_member(requested_days_before=200, days_left=44)
+        with self.settings(DISSOCIATION_REMINDER_DAYS=0):
+            self.assertIsNone(m.dissociation_reminder_planned())
+            makebills()
+        with self.settings(DISSOCIATION_REMINDER_DAYS=30):
+            makebills()
+        with self.settings(DISSOCIATION_REMINDER_MIN_WAIT_DAYS=200):
+            makebills()
+        self.assertEqual(len(mail.outbox), 0)
+        with self.settings(DISSOCIATION_REMINDER_DAYS=60, DISSOCIATION_REMINDER_MIN_WAIT_DAYS=199):
+            makebills()
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_a_new_request_is_reminded_of_again(self):
+        m = self.waiting_member()
+        makebills()
+        self.assertEqual(len(mail.outbox), 1)
+        m.refresh_from_db()
+        m.cancel_dissociation_request(self.user)
+        self.assertIsNone(m.dissociation_reminder_sent)
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        self.assertIsNone(m.dissociation_reminder_sent)
+        # The new request was made just now, 44 days before the day: no reminder
+        self.assertEqual(len(mail.outbox), 1)
+        makebills()
+        self.assertEqual(len(mail.outbox), 1)
+        Membership.objects.filter(pk=m.pk).update(dissociation_requested=datetime.now() - timedelta(days=200))
+        makebills()
+        self.assertEqual(len(mail.outbox), 2)
+
+    def test_organization_is_reminded_at_its_own_address(self):
+        m = self.waiting_member()
+        person = m.person
+        person.organization_name = 'Yhdistys ry'
+        person.save()
+        Membership.objects.filter(pk=m.pk).update(type='O', person=None, organization=person)
+        makebills()
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [person.email_to()])
+        self.assertIn('Hei Yhdistys ry,', mail.outbox[0].body)
+
+    def test_billing_address_is_used_when_the_member_has_no_address(self):
+        m = self.waiting_member()
+        billing = Contact.objects.create(first_name='Maksaja', last_name='Meikäläinen',
+                                         email='maksaja@example.com', street_address='Katu 1',
+                                         postal_code='00100', post_office='Helsinki', country='Finland')
+        Contact.objects.filter(pk=m.person_id).update(email='')
+        Membership.objects.filter(pk=m.pk).update(billing_contact=billing)
+        makebills()
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [billing.email_to()])
+
+    def test_member_without_any_address_does_not_stop_the_others(self):
+        without = self.waiting_member()
+        Contact.objects.filter(pk=without.person_id).update(email='')
+        other = self.waiting_member()
+        handler = MockLoggingHandler()
+        makebills_logger.addHandler(handler)
+        try:
+            makebills()
+        finally:
+            makebills_logger.removeHandler(handler)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [other.email_to()])
+        self.assertIsNone(Membership.objects.get(pk=without.pk).dissociation_reminder_sent)
+        self.assertTrue(any('No address to remind' in message for message in handler.messages['error']))
+
+    def test_failed_sending_is_tried_again(self):
+        m = self.waiting_member()
+        with mock.patch('django.core.mail.EmailMessage.send', side_effect=OSError('no mail server')):
+            makebills()
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertIsNone(Membership.objects.get(pk=m.pk).dissociation_reminder_sent)
+        makebills()
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_pages_tell_about_the_reminder(self):
+        # The request page tells the day beforehand, when the wait is long
+        m = create_dummy_member('N')
+        m.preapprove(self.user)
+        m.approve(self.user)
+        start = datetime.now() - timedelta(days=100)
+        cycle = BillingCycle.objects.create(membership=m, start=start, end=start + timedelta(days=365),
+                                            sum=Decimal('40.00'), is_paid=True)
+        Bill.objects.create(billingcycle=cycle, due_date=start + timedelta(days=14))
+        day = cycle.end - timedelta(days=45)
+        day_text = '%d.%d.%d' % (day.day, day.month, day.year)
+        url = '/membership/memberships/request_dissociation/%s/' % m.id
+        self.assertContains(self.client.get(url), 'muistutus sähköpostilla %s.' % day_text)
+        with self.settings(DISSOCIATION_REMINDER_DAYS=0):
+            self.assertNotContains(self.client.get(url), 'muistutus sähköpostilla')
+        # The member page tells the day, and afterwards that it was done
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        page = '/membership/memberships/edit/%s/' % m.id
+        self.assertContains(self.client.get(page), 'Muistutetaan siitä sähköpostilla %s' % day_text)
+        Membership.objects.filter(pk=m.pk).update(dissociation_pending_until=datetime.now() + timedelta(days=40),
+                                                  dissociation_requested=datetime.now() - timedelta(days=225))
+        makebills()
+        today = datetime.now()
+        response = self.client.get(page)
+        self.assertContains(response, 'Muistutettu siitä sähköpostilla %d.%d.%d' % (
+            today.day, today.month, today.year))
+        self.assertNotContains(response, 'Muistutetaan siitä')
+        # The date is not a field of the edit form
+        self.assertNotContains(response, 'name="dissociation_reminder_sent"')
+
+    def test_request_page_is_silent_when_the_wait_is_short(self):
+        m = create_dummy_member('N')
+        m.preapprove(self.user)
+        m.approve(self.user)
+        start = datetime.now() - timedelta(days=300)
+        cycle = BillingCycle.objects.create(membership=m, start=start, end=start + timedelta(days=365),
+                                            sum=Decimal('40.00'), is_paid=True)
+        Bill.objects.create(billingcycle=cycle, due_date=start + timedelta(days=14))
+        url = '/membership/memberships/request_dissociation/%s/' % m.id
+        response = self.client.get(url)
+        self.assertContains(response, 'value="paid_period_end"')
+        self.assertNotContains(response, 'muistutus sähköpostilla')
 
 
 class MemberCancelDissociationRequestTest(TestCase):
@@ -1891,6 +3092,10 @@ class MembershipSearchTest(TestCase):
         self.m.save()
 
         self.o = create_dummy_member('N', type='O')
+        # The test organization is named after a random person. With the same
+        # first or last name as the member, a search by name would find both.
+        self.o.organization.organization_name = 'Yhdistys 7 ry'
+        self.o.organization.save()
         self.o.save()
 
     def test_find_by_first_name(self):

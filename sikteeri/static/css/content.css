@@ -31,22 +31,48 @@ div.tiedote .update {
 
 /* Tablet */
 
+/* Tables: white, thin lines, headings on a dark line. No rounded corners. */
+
 table {
-    margin-bottom: 1em;
+    border-collapse: collapse;
+    border-spacing: 0;
+    margin: 0.5em 0 1.5em 0;
+    background-color: #fff;
+    border: 1px solid #d5d9dc;
+    border-top: 3px solid #284b5c;
 }
 
-td, th {
-    padding-left: 1em;
-    padding-right: 1em;
-}
-
-td {
+th, td {
+    padding: 0.55em 1em;
     text-align: left;
-    background-color: #E7E7E7;
+    vertical-align: top;
+    line-height: 1.45;
+    border-bottom: 1px solid #e6e9eb;
 }
 
 th {
-    background-color: #C7C9C9;
+    background-color: #f1f4f6;
+    color: #284b5c;
+    font-weight: bold;
+    border-bottom: 1px solid #b9c2c8;
+    white-space: nowrap;
+}
+
+td {
+    background-color: transparent;
+    color: #222;
+}
+
+tr:nth-child(even) > td {
+    background-color: #fafbfc;
+}
+
+tr:hover > td {
+    background-color: #f0f5e4;
+}
+
+tr:last-child > td {
+    border-bottom: none;
 }
 
 tr.separator td {
@@ -55,15 +81,17 @@ tr.separator td {
 }
 
 tr.hilight td {
-    background-color: #D7D7D7;
+    background-color: #f0f5e4;
 }
 
-table.plain td, table.plain th {
+table.plain, table.plainheadleft, table.infobox {
+    border: none;
     background-color: transparent;
 }
 
-table.plainheadleft td, table.plainheadleft th {
+table.plain td, table.plain th, table.plainheadleft td, table.plainheadleft th {
     background-color: transparent;
+    border-bottom: none;
     text-align: left;
 }
 
@@ -293,3 +321,122 @@ table.infobox {
     text-decoration: line-through;
 }
 
+/* Details of one item with its form: headings on the left, values on the right */
+
+table.details {
+    width: 100%;
+    max-width: 58em;
+}
+
+table.details th {
+    width: 17em;
+    background-color: transparent;
+    color: #55616a;
+    font-weight: normal;
+    white-space: normal;
+    border-bottom: 1px solid #e6e9eb;
+}
+
+table.details td, table.details tr:nth-child(even) > td, table.details tr:hover > td {
+    background-color: transparent;
+}
+
+table.details tr.section th {
+    padding-top: 1.1em;
+    background-color: #f1f4f6;
+    color: #284b5c;
+    font-weight: bold;
+    border-top: 1px solid #b9c2c8;
+    border-bottom: 1px solid #b9c2c8;
+}
+
+table.details tr.section:first-child th {
+    padding-top: 0.55em;
+    border-top: none;
+}
+
+table.details td.note {
+    color: #55616a;
+    font-style: italic;
+}
+
+table.details label {
+    font-size: 100%;
+    font-weight: bold;
+    color: #222;
+    line-height: 2;
+}
+
+table.details input[type=text], table.details input[type=number], table.details select {
+    border: 1px solid #9aa5ac;
+    border-radius: 0;
+    background-color: #fff;
+    padding: 0.35em 0.5em;
+    font-family: inherit;
+    font-size: 100%;
+    box-sizing: border-box;
+    max-width: 100%;
+}
+
+table.details input[type=text]:focus, table.details input[type=number]:focus, table.details select:focus {
+    outline: 2px solid #87a727;
+    outline-offset: 0;
+    border-color: #566d11;
+}
+
+table.details input[type=submit] {
+    border: 1px solid #284b5c;
+    border-radius: 0;
+    background-color: #284b5c;
+    color: #fff;
+    padding: 0.5em 1.4em;
+    font-family: inherit;
+    font-size: 100%;
+    cursor: pointer;
+}
+
+table.details input[type=submit]:hover {
+    background-color: #35637a;
+    border-color: #35637a;
+}
+
+table.details span.help {
+    display: block;
+    width: auto;
+    max-width: 40em;
+    float: none;
+    margin-top: 0.35em;
+    font-size: 90%;
+    color: #6b767e;
+}
+
+table.details ul.errorlist {
+    margin: 0 0 0.3em 0;
+    padding: 0;
+}
+
+/* A row that tells something is not as the fields say */
+
+table.details tr.alert th, table.details tr.alert td, table.details tr.alert:hover > td {
+    background-color: #fdf4e3;
+    color: #5c3d00;
+    border-bottom: 1px solid #ecd9b0;
+}
+
+table.details tr.alert th {
+    border-left: 4px solid #d98a00;
+    font-weight: bold;
+}
+
+table.details tr.error th {
+    border-left: 4px solid #c0392b;
+}
+
+table.details input[type=checkbox] {
+    width: auto;
+    margin: 0.3em 0 0 0;
+}
+
+table.details span.required {
+    color: #c0392b;
+}

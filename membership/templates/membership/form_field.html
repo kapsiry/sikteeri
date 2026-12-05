@@ -1,0 +1,25 @@
+{% comment %}
+  One form field in the layout of the application forms. Takes: field.
+  A checkbox is normally shown with its text after it. With aligned=True it
+  is laid out like the other fields: label on the left, the box where the
+  input fields start, and the help text in the column of the help texts.
+{% endcomment %}
+{% if field.field.widget.input_type == "checkbox" and not aligned %}
+<p class="checkbox{% if field.errors %} error{% endif %}">
+  {{ field }}
+  <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+  {% if field.help_text %}<span class="help">{{ field.help_text }}</span>{% endif %}
+  {% for error in field.errors %}
+  <span class="error{% if field.help_text %} newline{% endif %}">{{ error }}</span>
+  {% endfor %}
+</p>
+{% else %}
+<p{% if field.errors %} class="error"{% endif %}>
+  <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+  {% if field.field.widget.input_type == "checkbox" %}<span class="field-cell">{{ field }}</span>{% else %}{{ field }}{% endif %}{% if field.field.required %} <span class="required">*</span>{% endif %}
+  {% if field.help_text %}<span class="help">{{ field.help_text }}</span>{% endif %}
+  {% for error in field.errors %}
+  <span class="error{% if field.help_text %} newline{% endif %}">{{ error }}</span>
+  {% endfor %}
+</p>
+{% endif %}
