@@ -171,3 +171,14 @@ input[type="submit"] {
     width: 50px;
     vertical-align: middle;
 }
+/* Register lookups on the member and invoicing pages: set apart from the
+   links above, the two searches side by side */
+.lookup_links {
+    margin: 0.7em 0 0.2em 0;
+}
+
+.lookup_links .lookup_group {
+    display: inline-block;
+    margin-right: 1.5em;
+}
+

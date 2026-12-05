@@ -1128,3 +1128,231 @@ msgstr "Jäsen %s muutettu yhteisöjäseneksi onnistuneesti."
 #: membership/views.py:1038
 msgid "Recipient e-mail address"
 msgstr "Vastaanottajan sähköpostiosoite"
+
+msgid "Dissociation pending until"
+msgstr "Eron voi käsitellä vasta"
+
+msgid "Reminder of the dissociation sent"
+msgstr "Muistutus erosta lähetetty"
+
+msgid "Reminded of it by email on"
+msgstr "Muistutettu siitä sähköpostilla"
+
+msgid "Is reminded of it by email on"
+msgstr "Muistutetaan siitä sähköpostilla"
+
+#, python-format
+msgid ""
+"If the dissociation waits for the end of the paid period, the member is "
+"reminded of it by email on %(date)s."
+msgstr ""
+"Jos ero ajastetaan maksetun kauden loppuun, jäsenelle lähetetään siitä "
+"muistutus sähköpostilla %(date)s."
+
+msgid "Right away"
+msgstr "Heti"
+
+#, python-format
+msgid "When the paid period ends (%s)"
+msgstr "Kun maksettu kausi päättyy (%s)"
+
+msgid "Dissociation can be handled"
+msgstr "Eron voi käsitellä"
+
+msgid "Requests dissociation on"
+msgstr "Pyytää eroa"
+
+msgid ""
+"Dissociation can't wait for the end of the paid period, because the member "
+"has unpaid bills."
+msgstr ""
+"Eroa ei voi ajastaa maksetun kauden loppuun, koska jäsenellä on maksamattomia "
+"laskuja."
+
+msgid ""
+"Dissociation can't wait for the end of the paid period, because the member "
+"has no current billing cycle."
+msgstr ""
+"Eroa ei voi ajastaa maksetun kauden loppuun, koska jäsenellä ei ole "
+"voimassa olevaa laskutuskautta."
+
+msgid "E-invoice"
+msgstr "Verkkolasku"
+
+msgid "An e-invoice address has 8 to 35 letters and digits."
+msgstr "Verkkolaskuosoitteessa on 8–35 kirjainta ja numeroa."
+
+msgid "An operator code has 4 to 35 letters and digits."
+msgstr "Operaattoritunnuksessa on 4–35 kirjainta ja numeroa."
+
+msgid "Only one line, without semicolons."
+msgstr "Vain yksi rivi, ei puolipisteitä."
+
+msgid "Invoicing channel"
+msgstr "Laskutuskanava"
+
+msgid "E-invoice address"
+msgstr "Verkkolaskuosoite"
+
+msgid "E-invoice operator"
+msgstr "Verkkolaskuoperaattori"
+
+msgid "Buyer reference"
+msgstr "Ostajan viite"
+
+msgid "Order number"
+msgstr "Tilausnumero"
+
+msgid "Accounting reference"
+msgstr "Tiliöintiviite"
+
+msgid "Agreement number"
+msgstr "Sopimusnumero"
+
+msgid "Contact person for invoices"
+msgstr "Laskujen yhteyshenkilö"
+
+msgid "Payment term in days"
+msgstr "Maksuaika päivinä"
+
+msgid "E-invoice only"
+msgstr "Vain verkkolasku"
+
+msgid "The member does not accept bills by email."
+msgstr "Jäsen ei ota vastaan laskuja sähköpostilla."
+
+msgid "E-invoicing active since"
+msgstr "Verkkolaskutus voimassa alkaen"
+
+msgid "E-invoicing cancelled on"
+msgstr "Verkkolaskutus peruttu"
+
+msgid "Invoicing details created"
+msgstr "Laskutustiedot luotu"
+
+msgid "Invoicing details changed"
+msgstr "Laskutustietoja muutettu"
+
+msgid "Give both the e-invoice address and the operator, or neither."
+msgstr "Anna sekä verkkolaskuosoite että operaattori tai jätä molemmat tyhjiksi."
+
+msgid "The e-invoice channel needs an e-invoice address and an operator."
+msgstr "Verkkolaskukanava vaatii verkkolaskuosoitteen ja operaattorin."
+
+msgid "E-invoice only needs the e-invoice channel."
+msgstr "Vain verkkolasku -valinta vaatii verkkolaskukanavan."
+
+msgid "The e-invoice address starts with 0037 but does not contain the member's business ID."
+msgstr "Verkkolaskuosoite alkaa 0037, mutta siinä ei ole jäsenen Y-tunnusta."
+
+msgid "A street address can have at most three lines."
+msgstr "Katuosoitteessa voi olla enintään kolme riviä."
+
+msgid "A line of a street address can have at most 40 characters."
+msgstr "Katuosoitteen rivillä voi olla enintään 40 merkkiä."
+
+msgid "Invoicing details saved."
+msgstr "Laskutustiedot tallennettu."
+
+msgid "Invoicing details not saved."
+msgstr "Laskutustietoja ei tallennettu."
+
+msgid "Edit invoicing details"
+msgstr "Muokkaa laskutustietoja"
+
+msgid "Invoicing details"
+msgstr "Laskutustiedot"
+
+msgid "This member has no invoicing details yet and is invoiced by email. They are created when you save."
+msgstr "Jäsenellä ei ole vielä laskutustietoja, ja laskut lähetetään sähköpostilla. Tiedot luodaan tallennettaessa."
+
+msgid "Email bill"
+msgstr "Sähköpostilasku"
+
+msgid "Invoicing e-mail"
+msgstr "Laskutussähköposti"
+
+msgid "Name"
+msgstr "Nimi"
+
+msgid "Invoicing"
+msgstr "Laskutus"
+
+msgid "References on the invoice"
+msgstr "Laskulle tulevat viitteet"
+
+msgid "Yes"
+msgstr "Kyllä"
+
+msgid "MySQL database"
+msgstr "MySQL-tietokanta"
+
+msgid "PostgreSQL database"
+msgstr "PostgreSQL-tietokanta"
+
+msgid "Leave empty to use the member's own address."
+msgstr "Jätä tyhjäksi, jos käytetään jäsenen omaa osoitetta."
+
+msgid "Fill in the whole address or leave it empty."
+msgstr "Täytä koko osoite tai jätä se tyhjäksi."
+
+msgid "Only when the member requires another payment term than usual. Used for the due date of new bills and reminders."
+msgstr "Vain jos jäsen vaatii tavallisesta poikkeavan maksuajan. Käytetään uusien laskujen ja muistutusten eräpäivään."
+
+msgid "An invoice can carry only one piece of allocation data for automatic handling: buyer reference, order number or accounting reference. More than one is filled in."
+msgstr "Laskulla voi olla automaattista käsittelyä varten vain yksi kohdistustieto: ostajan viite, tilausnumero tai tiliöintiviite. Nyt on täytetty useampi."
+
+msgid "How bills are sent"
+msgstr "Laskujen lähetys"
+
+msgid "Payment term"
+msgstr "Maksuaika"
+
+msgid "Validity of e-invoicing"
+msgstr "Verkkolaskutuksen voimassaolo"
+
+msgid "A contact needs a name: the name of the organization or the name of a person. To get rid of a billing or technical contact, remove it on the member's page."
+msgstr "Yhteystiedolla on oltava nimi: yhteisön nimi tai henkilön nimi. Jos haluat poistaa laskutusyhteystiedon tai teknisen yhteystiedon, poista se jäsenen sivulta."
+
+#, python-format
+msgid "Removed contact %s."
+msgstr "Yhteystieto %s poistettu."
+
+msgid "Remove billing contact"
+msgstr "Poista laskutusyhteystieto"
+
+msgid "Remove technical contact"
+msgstr "Poista tekninen yhteystieto"
+
+msgid "This contact is empty."
+msgstr "Tämä yhteystieto on tyhjä."
+
+msgid "After this the member's bills and reminders go to the member's own contact."
+msgstr "Tämän jälkeen jäsenen laskut ja muistutukset lähetetään jäsenen omaan yhteystietoon."
+
+msgid "The contact is deleted and can't be brought back."
+msgstr "Yhteystieto poistetaan, eikä sitä voi palauttaa."
+
+msgid "Remove contact"
+msgstr "Poista yhteystieto"
+
+msgid "remove"
+msgstr "poista"
+
+msgid "Search by business ID"
+msgstr "Hae Y-tunnuksella"
+
+msgid "Search by name"
+msgstr "Hae nimellä"
+
+msgid "A person's e-invoice starts only from the order the member makes in their own online bank."
+msgstr "Henkilöjäsenen e-lasku alkaa vain tilauksesta, jonka jäsen tekee omassa verkkopankissaan."
+
+msgid "A person's e-invoice address is a bank account number, and it comes only from the order the member makes in their own online bank. It can not be typed or changed here, even when the member asks. You can end the e-invoice by choosing email; after that it starts again only from a new order in the bank."
+msgstr "Henkilöjäsenen e-laskuosoite on pankkitilin numero, ja se tulee vain tilauksesta, jonka jäsen tekee omassa verkkopankissaan. Sitä ei voi kirjoittaa tai muuttaa tässä, vaikka jäsen pyytäisi. Voit lopettaa e-laskun valitsemalla sähköpostin; sen jälkeen e-lasku alkaa uudelleen vain uudesta tilauksesta pankissa."
+
+msgid "Check"
+msgstr "Tarkista"
+
+msgid "%(help)s When empty, the usual payment term of %(days)s days is used."
+msgstr "%(help)s Tyhjänä käytetään tavallista maksuaikaa, joka on %(days)s päivää."

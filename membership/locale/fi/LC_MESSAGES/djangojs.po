@@ -165,3 +165,39 @@ msgstr "lisää erotuskoriin"
 #: static/js/member_list.js:264
 msgid "remove from disassociate cart"
 msgstr "poista erotuskorista"
+
+msgid "Invoicing"
+msgstr "Laskutus"
+
+msgid "Invoicing channel"
+msgstr "Laskutuskanava"
+
+msgid "Invoicing e-mail"
+msgstr "Laskutussähköposti"
+
+msgid "E-invoice address"
+msgstr "Verkkolaskuosoite"
+
+msgid "E-invoice operator"
+msgstr "Verkkolaskuoperaattori"
+
+msgid "E-invoice only"
+msgstr "Vain verkkolasku"
+
+msgid "Buyer reference"
+msgstr "Ostajan viite"
+
+msgid "Order number"
+msgstr "Tilausnumero"
+
+msgid "Accounting reference"
+msgstr "Tiliöintiviite"
+
+msgid "Agreement number"
+msgstr "Sopimusnumero"
+
+msgid "Contact person for invoices"
+msgstr "Laskujen yhteyshenkilö"
+
+msgid "Payment term in days"
+msgstr "Maksuaika päivinä"

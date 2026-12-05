@@ -209,6 +209,27 @@ div.menu hr {
     border-bottom: 1px solid #c2c9ab;
 }
 
+/* The search box and the buttons of the menu are as wide as the menu, so
+   the menu never needs to scroll sideways */
+
+div.menu form {
+    margin: 0;
+}
+
+div.menu input[type="text"], div.menu input[type="submit"] {
+    display: block;
+    box-sizing: border-box;
+    width: 100% !important;
+    margin: 0 0 3px 0;
+    padding-left: 0.4em;
+    padding-right: 0.4em;
+}
+
+div.menu input[type="submit"] {
+    white-space: normal;
+    cursor: pointer;
+}
+
 li.contentmenu_category {
     list-style-type: none;
     display: inline-block;
@@ -316,16 +337,19 @@ a.member_detail_title:hover {
 }
 
 /* membership edit / event log */
-table.event_log td {
-    border-left: 1px solid #eee;
-    border-top: 1px solid #eee;
-    border-right: 1px solid silver;
-    border-bottom: 1px solid silver;
+table.event_log {
+    width: 100%;
 }
 
 tr.header_row > td {
-    background: #bbb;
+    background-color: #f1f4f6;
+    color: #284b5c;
     font-weight: bold;
+    border-bottom: 1px solid #b9c2c8;
+}
+
+table.event_log tr.header_row:hover > td {
+    background-color: #f1f4f6;
 }
 
 /* application list */
@@ -376,6 +400,17 @@ li.list_item {
     border-top: 1px solid #eee;
     border-right: 1px solid silver;
     border-bottom: 1px solid silver;
+}
+
+/* dissociation requested, but waiting for the end of the paid period */
+li.list_item.dissociation_pending,
+li.list_item.dissociation_pending a {
+    color: #888;
+}
+
+span.dissociation_pending_until {
+    color: #888;
+    font-style: italic;
 }
 
 li.list_item span.member_id, li.list_header span.member_id {
@@ -471,17 +506,13 @@ div.loginner div {
 }
 
 div.header_tr {
-    background: #bbb;
     font-weight: bold;
     display: table-row;
 }
 
-div.tr:nth-child(odd) {
-    background: #e0e0e0;
-}
-
-div.tr:nth-child(even) {
-    background: #eeeeee;
+div.loginner div.td {
+    padding: 0 1.5em 0 0;
+    min-width: 9em;
 }
 
 .table {

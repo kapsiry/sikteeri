@@ -7,13 +7,14 @@ import traceback
 from datetime import datetime
 
 from django.template.loader import render_to_string
+from django.db.models import Q
 from django.db.models.aggregates import Sum
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.mail import send_mail
 from django.db import transaction
-from django.forms import ChoiceField, ModelForm, Form, EmailField, BooleanField
+from django.forms import ChoiceField, ModelForm, Form, EmailField, BooleanField, RadioSelect
 from django.forms import ModelChoiceField, CharField, Textarea, HiddenInput, FileField
 from django.forms.models import model_to_dict
 from django.http import HttpResponse, HttpResponseForbidden, HttpResponseServerError
@@ -25,14 +26,14 @@ from services.models import Alias, Service, ServiceType
 from membership.templatetags.sorturl import lookup_sort
 from membership.decorators import trusted_host_required
 from membership.forms import PersonApplicationForm, OrganizationApplicationForm, PersonContactForm, ServiceForm, \
-    ContactForm
+    ContactForm, InvoicingDetailsForm
 from membership.utils import log_change, serializable_membership_info, admtool_membership_details, \
     get_client_ip, bake_log_entries
 from membership.public_memberlist import public_memberlist_data
 from membership.unpaid_members import unpaid_members_data, members_to_lock
 from membership.billing.payments import process_op_csv, process_procountor_csv
 from membership.models import Contact, Membership, MEMBER_TYPES_DICT, Bill, BillingCycle, Payment, ApplicationPoll, \
-    MembershipAlreadyStatus
+    MembershipAlreadyStatus, MembershipOperationError, STATUS_DIS_REQUESTED, InvoicingDetails
 from services.views import check_alias_availability, validate_alias
 
 logger = logging.getLogger("membership.views")
@@ -432,6 +433,32 @@ def contact_add(request, contact_type, memberid, template_name='membership/entit
     return render(request, template_name, {"form": form, 'memberid': memberid})
 
 
+@permission_required('membership.manage_members')
+def contact_remove(request, contact_type, memberid, template_name='membership/contact_remove.html'):
+    """Remove the billing or the technical contact of a member, after a
+    confirmation. The member's own contact can't be removed this way. Bills
+    then go to the member's own contact, which is the normal fallback."""
+    membership = get_object_or_404(Membership, id=memberid)
+    if contact_type not in ('billing_contact', 'tech_contact'):
+        return HttpResponseForbidden("Access denied")
+    contact = getattr(membership, contact_type)
+    if contact is None:
+        return redirect('membership_edit', membership.id)
+
+    if request.method == 'POST':
+        with transaction.atomic():
+            before = model_to_dict(membership)
+            description = str(contact) or '#%d' % contact.id
+            setattr(membership, contact_type, None)
+            membership.save()
+            log_change(membership, request.user, before, model_to_dict(membership))
+            contact.delete_if_no_references(request.user)
+        messages.success(request, _("Removed contact %s.") % description)
+        return redirect('membership_edit', membership.id)
+    return render(request, template_name, {'membership': membership, 'contact': contact,
+                                           'contact_type': contact_type})
+
+
 @permission_required('membership.read_members')
 def contact_edit(request, id, template_name='membership/entity_edit.html'):
     contact = get_object_or_404(Contact, id=id)
@@ -457,6 +484,42 @@ def contact_edit(request, id, template_name='membership/entity_edit.html'):
     logentries = bake_log_entries(contact.logs.all())
     return render(request, template_name, {'form': form, 'contact': contact,
                   'logentries': logentries, 'memberid': contact.find_memberid()})
+
+
+@permission_required('membership.read_members')
+def invoicing_details_edit(request, id, template_name='membership/invoicing_details_edit.html'):
+    """Show and edit how a member is invoiced. The details are created on first save."""
+    membership = get_object_or_404(Membership, id=id)
+    details = InvoicingDetails.objects.filter(membership=membership).first()
+    is_new = details is None
+    if is_new:
+        details = InvoicingDetails(membership=membership)
+
+    before = model_to_dict(details)
+    if request.method == 'POST':
+        if not request.user.has_perm('membership.manage_members'):
+            messages.error(request, _("You are not authorized to modify memberships."))
+            return redirect('invoicing_details_edit', id)
+
+        form = InvoicingDetailsForm(request.POST, instance=details)
+        if form.is_valid():
+            form.save()
+            if is_new:
+                log_change(details, request.user, change_message="Invoicing details added")
+            else:
+                log_change(details, request.user, before, model_to_dict(details))
+            messages.success(request, _("Invoicing details saved."))
+            return redirect('invoicing_details_edit', id)
+        else:
+            messages.error(request, _("Invoicing details not saved."))
+    else:
+        form = InvoicingDetailsForm(instance=details)
+    logentries = [] if is_new else bake_log_entries(details.logs.all())
+    return render(request, template_name, {
+        'form': form, 'membership': membership, 'details': details, 'is_new': is_new, 'logentries': logentries,
+        # Shown beside the fields every time the page is opened, not only right after saving
+        'warnings': [] if is_new else InvoicingDetails.objects.get(pk=details.pk).warnings(),
+    })
 
 
 @permission_required('membership.manage_bills')
@@ -785,7 +848,8 @@ def membership_edit(request, id, template_name='membership/membership_edit.html'
     class Form(ModelForm):
         class Meta:
             model = Membership
-            exclude = ('person', 'billing_contact', 'tech_contact', 'organization')
+            exclude = ('person', 'billing_contact', 'tech_contact', 'organization',
+                       'dissociation_pending_until', 'dissociation_reminder_sent')
 
         def clean_status(self):
             return membership.status
@@ -893,7 +957,11 @@ def membership_dissociate(request, id, template_name='membership/membership_diss
         if form.is_valid():
             f = form.cleaned_data
             membership_str = str(membership)
-            membership.dissociate(request.user)
+            try:
+                membership.dissociate(request.user)
+            except MembershipOperationError as e:
+                messages.error(request, str(e))
+                return redirect('membership_edit', membership.id)
             messages.success(request, _('Member %s successfully dissociated.') % membership_str)
             logger.info("User %s dissociated member %s." % (request.user.username, membership))
             return redirect('membership_edit', membership.id)
@@ -906,7 +974,18 @@ def membership_dissociate(request, id, template_name='membership/membership_diss
 @permission_required('membership.request_dissociation_for_member')
 def membership_request_dissociation(request, id, template_name='membership/membership_request_dissociation.html'):
     membership = get_object_or_404(Membership, id=id)
+    paid_period_end = membership.paid_period_end()
+
+    DISSOCIATE_NOW = 'now'
+    DISSOCIATE_AT_PAID_PERIOD_END = 'paid_period_end'
+    when_choices = [(DISSOCIATE_NOW, _('Right away'))]
+    if paid_period_end:
+        when_choices.append((DISSOCIATE_AT_PAID_PERIOD_END,
+                             _('When the paid period ends (%s)') % paid_period_end.strftime("%d.%m.%Y")))
+
     class ConfirmForm(Form):
+        when = ChoiceField(label=_('Dissociation can be handled'), choices=when_choices,
+                           initial=DISSOCIATE_NOW, widget=RadioSelect)
         confirm = BooleanField(label=_('To confirm state change, you must check this box:'),
                                required=True)
 
@@ -915,14 +994,23 @@ def membership_request_dissociation(request, id, template_name='membership/membe
         if form.is_valid():
             f = form.cleaned_data
             membership_str = str(membership)
-            membership.request_dissociation(request.user)
+            at_paid_period_end = f['when'] == DISSOCIATE_AT_PAID_PERIOD_END
+            try:
+                membership.request_dissociation(request.user, at_paid_period_end=at_paid_period_end)
+            except MembershipOperationError as e:
+                messages.error(request, str(e))
+                return redirect('membership_edit', membership.id)
             messages.success(request, _('Member %s successfully transferred to requested dissociation state.') % membership_str)
             logger.info("User %s requested dissociation for member %s." % (request.user.username, membership))
             return redirect('membership_edit', membership.id)
     else:
         form = ConfirmForm()
 
-    return render(request, template_name, {'form': form, 'membership': membership })
+    return render(request, template_name, {'form': form, 'membership': membership,
+                                           'paid_period_end': paid_period_end,
+                                           'reminder_date': Membership.dissociation_reminder_date(
+                                               datetime.now(), paid_period_end),
+                                           'has_unpaid_bills': membership.has_unpaid_bills()})
 
 
 @permission_required('membership.request_dissociation_for_member')
@@ -1008,6 +1096,8 @@ def membership_disassociate_json(request, id):
         m.dissociate(request.user)
     except MembershipAlreadyStatus:
         pass
+    except MembershipOperationError as e:
+        return HttpResponse(str(e), status=409, content_type='text/plain')
     return HttpResponse(id, content_type='text/plain')
 
 
@@ -1131,6 +1221,17 @@ def billing_object_list(request, **kwargs):
 #     payments_sum_q = Q(payment_set.aggregate(Sum('amount'))__lt=sum)
 #     qs = BillingCycle.objects.filter(paid_q, payments_sum_q)
 #     return ListView.as_view(**kwargs, queryset=qs)(request))
+
+
+@permission_required('membership.read_members')
+def dissociation_requested_plain_list(request, **kwargs):
+    """Dissociation requests that can be handled now.
+
+    Requests waiting for the end of the paid period are left out until their date.
+    """
+    waiting = Q(dissociation_pending_until__gt=datetime.now())
+    kwargs['queryset'] = Membership.objects.filter(status__exact=STATUS_DIS_REQUESTED).exclude(waiting).order_by('id')
+    return SortListView.as_view(**kwargs)(request)
 
 
 @permission_required('membership.read_members')
