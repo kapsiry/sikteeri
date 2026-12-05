@@ -1354,13 +1354,6 @@ class MemberApplicationTest(TestCase):
         self.assertEqual(new.person.first_name, "Yrjö")
 
 
-    def test_do_application_with_short_homepage(self):
-        self.post_data['homepage'] = 'www.kapsi.fi'
-        response = self.client.post('/membership/application/person/', self.post_data)
-        self.assertRedirects(response, '/membership/application/person/success/')
-        new = Membership.objects.latest("id")
-        self.assertEqual(new.person.homepage, "http://www.kapsi.fi")
-
     def test_do_application_with_empty_phone_number(self):
         self.post_data['phone'] = ''
         response = self.client.post('/membership/application/person/', self.post_data)
@@ -1372,20 +1365,6 @@ class MemberApplicationTest(TestCase):
         response = self.client.post('/membership/application/person/', self.post_data)
         self.assertEqual(response.status_code, 200)
         self.assertFormError(response.context['form'], 'sms', _('This field is required.'))
-
-    def test_do_application_with_proper_homepage(self):
-        self.post_data['homepage'] = 'http://www.kapsi.fi'
-        response = self.client.post('/membership/application/person/', self.post_data)
-        self.assertRedirects(response, '/membership/application/person/success/')
-        new = Membership.objects.latest("id")
-        self.assertEqual(new.person.homepage, "http://www.kapsi.fi")
-
-    def test_do_application_with_proper_secure_homepage(self):
-        self.post_data['homepage'] = 'https://www.kapsi.fi'
-        response = self.client.post('/membership/application/person/', self.post_data)
-        self.assertRedirects(response, '/membership/application/person/success/')
-        new = Membership.objects.latest("id")
-        self.assertEqual(new.person.homepage, "https://www.kapsi.fi")
 
     def test_redundant_email_alias(self):
         self.post_data['unix_login'] = 'fnamelname'
@@ -1744,6 +1723,252 @@ class StreetAddressTest(TestCase):
         self.assertIn('Eräpäivä', lines[first + 2])
 
 
+class OrganizationApplicationTest(TestCase):
+    fixtures = ['membership_fees.json', 'test_user.json']
+
+    FORM = '/membership/application/organization/'
+    REVIEW = '/membership/application/organization/review/'
+    SAVE = '/membership/application/organization/save/'
+    SUCCESS = '/membership/application/organization/success/'
+
+    def setUp(self):
+        self.post_data = {
+            "organization_name": "Esimerkkiyhdistys ry",
+            "organization_registration_number": "1234567-1",
+            "municipality": "Oulu",
+            "street_address": "Esimerkkikatu 1",
+            "postal_code": "90100",
+            "post_office": "Oulu",
+            "country": "Suomi",
+            "email": "hallitus@example.com",
+            "extra_info": "",
+            "billing_email": "hallitus@example.com",
+            "sms": "+358401234567",
+            "unix_login": "esimerkki",
+        }
+
+    def apply(self, **changes):
+        self.post_data.update(changes)
+        response = self.client.post(self.FORM, self.post_data)
+        self.assertRedirects(response, self.REVIEW)
+        self.assertEqual(Membership.objects.count(), 0, "Nothing is saved before the confirmation")
+        response = self.client.post(self.SAVE)
+        self.assertRedirects(response, self.SUCCESS)
+        return Membership.objects.get()
+
+    def assertFormError_(self, field, **changes):
+        self.post_data.update(changes)
+        response = self.client.post(self.FORM, self.post_data)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(field, response.context['form'].errors)
+        self.assertEqual(Membership.objects.count(), 0)
+
+    def test_form_page(self):
+        response = self.client.get(self.FORM)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'public_memberlist')
+        self.assertNotContains(response, 'name="phone"')
+        self.assertContains(response, 'name="einvoice_address"')
+
+    def test_minimal_application(self):
+        m = self.apply()
+        self.assertEqual((m.type, m.status), ('O', 'N'))
+        self.assertEqual(m.organization_registration_number, '1234567-1')
+        self.assertFalse(m.public_memberlist)
+        self.assertEqual(m.organization.organization_name, 'Esimerkkiyhdistys ry')
+        self.assertEqual(m.organization.sms, '+358401234567')
+        self.assertEqual(m.organization.phone, '')
+        self.assertIsNone(m.billing_contact, "Same e-mail and no invoicing address: no billing contact")
+        self.assertIsNone(m.tech_contact)
+        self.assertEqual(m.invoicing_details.channel, 'E')
+        self.assertEqual([s.servicetype.servicetype for s in Service.objects.filter(owner=m)], ['UNIX account'])
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn('1234567-1', mail.outbox[0].body)
+        self.assertIn('hallitus@example.com', mail.outbox[0].to[0])
+
+    def test_session_cleared_and_second_send_refused(self):
+        self.apply()
+        self.assertNotIn('organization_application', self.client.session)
+        response = self.client.post(self.SAVE)
+        self.assertRedirects(response, self.FORM)
+        self.assertEqual(Membership.objects.count(), 1)
+
+    def test_review_page_is_read_only_and_shows_details(self):
+        self.client.post(self.FORM, self.post_data)
+        response = self.client.get(self.REVIEW)
+        self.assertContains(response, 'Esimerkkiyhdistys ry')
+        self.assertContains(response, '1234567-1')
+        self.assertNotContains(response, '<input type="text"')
+        self.assertContains(response, 'Esimerkkikatu 1<br>90100 Oulu')
+        self.assertEqual(Membership.objects.count(), 0)
+
+    def test_review_page_shows_invoicing_as_one_section(self):
+        self.post_data.update(einvoice_address='003712345671', einvoice_operator='003721291126',
+                              buyer_reference='VSK1234', billing_street_address='PL 123',
+                              billing_postal_code='00021', billing_post_office='LASKUTUS')
+        self.client.post(self.FORM, self.post_data)
+        sections = self.client.get(self.REVIEW).context['sections']
+        self.assertEqual([section['key'] for section in sections],
+                         ['organization', 'address', 'contact', 'invoicing', 'login'])
+        values = [row['value'] for row in sections[3]['rows']]
+        self.assertEqual(values[0], 'hallitus@example.com')
+        self.assertEqual(values[2:], ['003712345671', '003721291126', 'VSK1234', 'PL 123\n00021 LASKUTUS'])
+
+    def test_review_page_leaves_out_empty_sections_and_lists_services(self):
+        self.post_data.update(mysql_database='on', login_vhost='on')
+        self.client.post(self.FORM, self.post_data)
+        response = self.client.get(self.REVIEW)
+        keys = [section['key'] for section in response.context['sections']]
+        self.assertEqual(keys, ['organization', 'address', 'contact', 'invoicing', 'login', 'services'])
+        services = response.context['sections'][-1]['rows'][0]['value']
+        self.assertEqual(len(services.splitlines()), 2)
+
+    def test_review_without_application_goes_to_form(self):
+        self.assertRedirects(self.client.get(self.REVIEW), self.FORM)
+        self.assertRedirects(self.client.post(self.SAVE), self.FORM)
+
+    def test_get_does_not_save(self):
+        self.client.post(self.FORM, self.post_data)
+        self.assertRedirects(self.client.get(self.SAVE), self.REVIEW)
+        self.assertEqual(Membership.objects.count(), 0)
+
+    def test_going_back_keeps_the_details(self):
+        self.client.post(self.FORM, self.post_data)
+        response = self.client.get(self.FORM)
+        self.assertContains(response, 'value="Esimerkkiyhdistys ry"')
+
+    def test_einvoice(self):
+        m = self.apply(einvoice_address='0037 1234 5671', einvoice_operator='003721291126',
+                       buyer_reference='VSK1234', contact_person='Raha Stonhoitaja')
+        d = m.invoicing_details
+        self.assertEqual((d.channel, d.einvoice_address, d.einvoice_operator),
+                         ('I', '003712345671', '003721291126'))
+        self.assertEqual((d.buyer_reference, d.contact_person), ('VSK1234', 'Raha Stonhoitaja'))
+        self.assertIn('003712345671', mail.outbox[0].body)
+
+    def test_references_saved_also_for_email_bills(self):
+        m = self.apply(order_number='V12345678')
+        self.assertEqual((m.invoicing_details.channel, m.invoicing_details.order_number), ('E', 'V12345678'))
+
+    def test_ovt_of_another_business_id_is_a_warning_only(self):
+        self.post_data.update(einvoice_address='003776543210', einvoice_operator='003721291126')
+        self.assertRedirects(self.client.post(self.FORM, self.post_data), self.REVIEW)
+        response = self.client.get(self.REVIEW)
+        self.assertEqual(len(response.context['warnings']), 1)
+        self.assertContains(response, 'class="review-warning"')
+
+    def test_several_allocation_references_is_a_warning_only(self):
+        self.post_data.update(buyer_reference='VSK1234', order_number='V12345678')
+        self.assertRedirects(self.client.post(self.FORM, self.post_data), self.REVIEW)
+        response = self.client.get(self.REVIEW)
+        self.assertEqual(len(response.context['warnings']), 1)
+        self.assertRedirects(self.client.post(self.SAVE), self.SUCCESS)
+        self.post_data.update(order_number='', agreement_number='HS-1', unix_login='toinen')
+        self.client.post(self.FORM, self.post_data)
+        self.assertEqual(self.client.get(self.REVIEW).context['warnings'], [],
+                         "The agreement number is not allocation data")
+
+    def test_billing_email_makes_billing_contact(self):
+        m = self.apply(billing_email='laskut@example.com')
+        b = m.billing_contact
+        self.assertEqual((b.organization_name, b.email, b.sms),
+                         ('Esimerkkiyhdistys ry', 'laskut@example.com', '+358401234567'))
+        self.assertEqual((b.street_address, b.postal_code, b.post_office), ('', '', ''),
+                         "The organization's address is kept in one place only")
+        self.assertEqual(m.get_billing_contact(), b)
+        self.assertEqual(m.billing_address_contact(), m.organization)
+        self.assertIsNone(m.tech_contact)
+
+    def test_address_is_stored_once_and_bills_follow_it(self):
+        m = self.apply(billing_email='laskut@example.com', tech_name='Ylläpito',
+                       tech_email='yllapito@example.com')
+        self.assertEqual(Contact.objects.filter(street_address='Esimerkkikatu 1').count(), 1)
+        self.assertEqual(m.tech_contact.street_address, '')
+        user = User.objects.get(id=1)
+        m.preapprove(user)
+        m.approve(user)
+        makebills()
+        bill = Bill.objects.get(billingcycle__membership=m)
+        self.assertIn('Esimerkkikatu 1', bill.render_as_text())
+        self.assertIn('90100', bill.render_as_text())
+
+        organization = m.organization
+        organization.street_address = 'Uusikatu 2'
+        organization.save()
+        bill = Bill.objects.get(pk=bill.pk)
+        self.assertIn('Uusikatu 2', bill.render_as_text())
+        self.assertIn('Uusikatu 2', create_csv())
+
+    def test_billing_address_makes_billing_contact(self):
+        m = self.apply(billing_street_address='1234567890\r\nPL 123', billing_postal_code='00021',
+                       billing_post_office='LASKUTUS')
+        b = m.billing_contact
+        self.assertEqual((b.street_address, b.postal_code, b.post_office),
+                         ('1234567890\nPL 123', '00021', 'LASKUTUS'))
+        self.assertEqual(b.email, 'hallitus@example.com')
+        self.assertEqual(m.organization.street_address, 'Esimerkkikatu 1')
+        self.assertEqual(m.billing_address_contact(), b)
+
+    def test_technical_contact(self):
+        m = self.apply(tech_name='Teemu Teekkari', tech_email='teemu@example.com')
+        self.assertEqual((m.tech_contact.first_name, m.tech_contact.last_name, m.tech_contact.email),
+                         ('Teemu', 'Teekkari', 'teemu@example.com'))
+
+    def test_technical_contact_can_be_a_role(self):
+        m = self.apply(tech_name='Ylläpito', tech_email='yllapito@example.com')
+        self.assertEqual(m.tech_contact.name(), 'Ylläpito')
+
+    def test_services(self):
+        m = self.apply(mysql_database='on', postgresql_database='on', login_vhost='on')
+        self.assertEqual(sorted(s.servicetype.servicetype for s in Service.objects.filter(owner=m)),
+                         ['MySQL database', 'PostgreSQL database', 'UNIX account', 'WWW vhost'])
+
+    def test_validation(self):
+        self.assertFormError_('organization_registration_number', organization_registration_number='1234567-8')
+        self.post_data['organization_registration_number'] = '1234567-1'
+        self.assertFormError_('einvoice_operator', einvoice_address='003712345671')
+        self.assertFormError_('einvoice_address', einvoice_address='', einvoice_operator='NDEAFIHH')
+        self.post_data['einvoice_operator'] = ''
+        self.assertFormError_('billing_postal_code', billing_street_address='PL 1')
+        self.post_data['billing_street_address'] = ''
+        self.assertFormError_('tech_email', tech_name='Ylläpito')
+        self.post_data['tech_name'] = ''
+        self.assertFormError_('sms', sms='')
+        self.post_data['sms'] = '+358401234567'
+        self.assertFormError_('billing_email', billing_email='')
+        self.post_data['billing_email'] = 'hallitus@example.com'
+        self.assertFormError_('postal_code', postal_code='9010')
+        self.post_data['postal_code'] = '90100'
+        self.assertFormError_('buyer_reference', buyer_reference='a;b')
+
+    def test_login_taken_before_confirmation(self):
+        self.client.post(self.FORM, self.post_data)
+        other = create_dummy_member('N')
+        Alias(owner=other, name='esimerkki', account=True).save()
+        self.assertRedirects(self.client.post(self.SAVE), self.FORM)
+        self.assertEqual(Membership.objects.filter(type='O').count(), 0)
+
+    def test_text_bill_prints_organization_name_once(self):
+        m = self.apply(billing_email='laskut@example.com')
+        user = User.objects.get(id=1)
+        m.preapprove(user)
+        m.approve(user)
+        makebills()
+        text = Bill.objects.get(billingcycle__membership=m).render_as_text()
+        self.assertEqual(text.count('Esimerkkiyhdistys ry'), 1)
+
+
+class PersonApplicationMemberListTest(TestCase):
+    fixtures = ['membership_fees.json', 'test_user.json']
+
+    def test_no_member_list_question(self):
+        response = self.client.get('/membership/application/person/')
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'public_memberlist')
+        self.assertNotContains(response, 'name="homepage"')
+        self.assertNotContains(response, 'name="poll"')
+
+
 class PhoneNumberFieldTest(TestCase):
     def setUp(self):
         self.field = PhoneNumberField()
@@ -1784,8 +2009,17 @@ class OrganizationRegistrationTest(TestCase):
         self.field = OrganizationRegistrationNumber()
 
     def test_valid(self):
-        self.assertEqual("12345678", self.field.clean("12345678"))
-        self.assertEqual("1234567-8", self.field.clean("1234567-8"))
+        self.assertEqual("1234567-1", self.field.clean("12345671"))
+        self.assertEqual("1234567-1", self.field.clean("1234567-1"))
+        self.assertEqual("1234567-1", self.field.clean(" 1234567-1 "))
+        self.assertEqual("0102788-9", self.field.clean("0102788-9"))
+        self.assertEqual("2447894-9", self.field.clean("2447894-9"))
+
+    def test_wrong_check_digit(self):
+        self.assertRaises(ValidationError, self.field.clean, "1234567-8")
+        self.assertRaises(ValidationError, self.field.clean, "2447894-8")
+        # A remainder of one has no valid check digit at all
+        self.assertRaises(ValidationError, self.field.clean, "1000003-1")
 
     def test_invalid(self):
         self.assertRaises(ValidationError, self.field.clean, "str")
