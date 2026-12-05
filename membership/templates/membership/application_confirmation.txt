@@ -1,4 +1,4 @@
-Hei!
+{% load address %}Hei!
 
 Tämä viesti liittyy Kapsi Internet-käyttäjät ry:n jäsenhakemukseen
 numero {{ membership.id }}. Mikäli et ole itse lähettänyt
@@ -19,7 +19,7 @@ Tarkista hakemuksen tiedot:
   Sukunimi:      {{ membership.person.last_name }}
   Kotipaikka:    {{ membership.municipality }}
   Kansalaisuus:  {{ membership.nationality }}
-  Katuosoite:    {{ membership.person.street_address }}
+  Katuosoite:    {{ membership.person.street_address|address_one_line }}
   Postinumero ja
   -toimipaikka:  {{ membership.person.postal_code }} {{ membership.person.post_office }}
   Maa:           {{ membership.person.country }}

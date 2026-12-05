@@ -227,6 +227,9 @@ INSTALLED_APPS = (
 )
 
 MIDDLEWARE = (
+    # Sends Referrer-Policy: same-origin, so links to other sites don't
+    # reveal which member's page they were followed from.
+    'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',

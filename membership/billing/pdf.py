@@ -218,6 +218,8 @@ class PDFTemplate(object):
     def createData(self, cycle, bill=None, payments=None):
         # TODO: use Django SHORT_DATE_FORMAT
         membercontact = cycle.membership.get_billing_contact()
+        # A billing contact without an address of its own uses the member's address
+        addresscontact = cycle.membership.billing_address_contact()
         amount_paid = 0
 
         if membercontact.organization_name and (membercontact.first_name or membercontact.last_name):
@@ -245,7 +247,7 @@ class PDFTemplate(object):
         elif bill:
             due_date = bill.due_date.strftime("%d.%m.%Y")
         else:
-            due_date = datetime.now() + timedelta(days=settings.BILL_DAYS_TO_DUE)
+            due_date = datetime.now() + timedelta(days=cycle.membership.bill_days_to_due())
             due_date = due_date.strftime("%d.%m.%Y")
 
         lineitems = []
@@ -294,10 +296,10 @@ class PDFTemplate(object):
             latest_payments = datetime.now()
         self.data = {
             'name': name,
-            'address': membercontact.street_address,
-            'postal_code': membercontact.postal_code,
-            'postal_office': membercontact.post_office.upper(),
-            'country': membercontact.country.upper() if membercontact.country not in ['Suomi', 'Finland'] else '',
+            'address': addresscontact.street_address,
+            'postal_code': addresscontact.postal_code,
+            'postal_office': addresscontact.post_office.upper(),
+            'country': addresscontact.country.upper() if addresscontact.country not in ['Suomi', 'Finland'] else '',
             'date': date.strftime("%d.%m.%Y"),
             'latest_payment_date': latest_payments.strftime('%d.%m.%Y'),
             'member_id': cycle.membership.id,
