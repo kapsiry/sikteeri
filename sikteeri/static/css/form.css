@@ -171,3 +171,138 @@ input[type="submit"] {
     width: 50px;
     vertical-align: middle;
 }
+
+/* Organization application: the read-only confirmation page */
+.review {
+    max-width: 44em;
+    margin-left: .5em;
+}
+
+.review-lead {
+    margin: .3em 0 1.2em 0;
+}
+
+.review-card {
+    margin: 0 0 1em 0;
+    border: 1px solid #c9d3ad;
+    background-color: #fdfdfd;
+}
+
+.review-card header {
+    padding: .5em 1em;
+    background-color: #f0f5e5;
+    border-bottom: 1px solid #c9d3ad;
+}
+
+.review-card h3 {
+    margin: 0;
+    font-size: 100%;
+    color: #3f4c18;
+}
+
+.review-card dl {
+    margin: 0;
+    padding: .2em 1em;
+}
+
+.review-row {
+    display: grid;
+    grid-template-columns: 13em 1fr;
+    gap: 1em;
+    padding: .45em 0;
+}
+
+.review-row + .review-row {
+    border-top: 1px solid #e8eddb;
+}
+
+.review-row dt {
+    font-family: sans-serif;
+    font-size: 85%;
+    color: #5b6447;
+}
+
+.review-row dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.review-warning {
+    margin: 0 0 1em 0;
+    padding: .7em 1em;
+    border: 1px solid #c4a000;
+    border-left-width: 5px;
+    background-color: #fff6c4;
+    color: #000000;
+}
+
+.review-actions {
+    display: flex;
+    align-items: center;
+    gap: 1.5em;
+    margin-top: 1.5em;
+}
+
+.review-actions input[type="submit"] {
+    padding: .6em 2em;
+    border: 1px solid #3f4c18;
+    background-color: #566d11;
+    color: #ffffff;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+@media (max-width: 40em) {
+    .review-row {
+        grid-template-columns: 1fr;
+        gap: .1em;
+    }
+}
+
+#new_application span.help {
+    vertical-align: top;
+}
+
+#new_application span.required {
+    vertical-align: top;
+}
+
+/* Forms laid out like the applications may have a drop-down list too.
+   It gets the same box as the text fields, so their edges line up. */
+#new_application select {
+    box-sizing: content-box;
+    margin: 0 0.4em;
+    padding: 0.2em;
+    vertical-align: top;
+    width: 200px;
+}
+
+/* A checkbox laid out like the other fields: a cell as wide as a text
+   field holds the box, so the help text starts where the others do */
+#new_application span.field-cell {
+    display: inline-block;
+    box-sizing: content-box;
+    width: 200px;
+    margin: 0 0.4em;
+    padding: 0.2em;
+    border: 1px solid transparent;
+    vertical-align: top;
+}
+
+#new_application span.field-cell input {
+    width: auto;
+    margin: 2px 0 0 0;
+    vertical-align: top;
+}
+
+/* Register lookups on the member and invoicing pages: set apart from the
+   links above, the two searches side by side */
+.lookup_links {
+    margin: 0.7em 0 0.2em 0;
+}
+
+.lookup_links .lookup_group {
+    display: inline-block;
+    margin-right: 1.5em;
+}
+

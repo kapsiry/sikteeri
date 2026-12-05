@@ -96,6 +96,17 @@ BILL_SUBJECT = get_required('BILL_SUBJECT')
 REMINDER_SUBJECT = get_required('REMINDER_SUBJECT')
 BILLING_ACCOUNTING_MAP = get_required('BILLING_ACCOUNTING_MAP')
 
+# Where the addresses are on PDF bills and reminders, to match the window
+# envelope of the print service: 'ipost' (the iPost layout, used by Maventa's
+# printing service) or 'postita' (Postita.fi's letter template).
+PDF_PRINT_LAYOUT = config.get('PDF_PRINT_LAYOUT', 'ipost')
+
+# Why a bill has no value added tax. Printed in the VAT breakdown of a bill
+# whose VAT is 0 %, and meant to be the same text as on e-invoices, where it
+# also belongs to the VAT breakdown. Empty: not printed.
+BILL_VAT_EXEMPTION_NOTE = config.get('BILL_VAT_EXEMPTION_NOTE',
+                                     'Yleishyödyllisen yhdistyksen toiminta, AVL 4 §')
+
 # Send bills how many days before new cycle starts
 BILL_DAYS_BEFORE_CYCLE = int(get_required('BILL_DAYS_BEFORE_CYCLE'))
 
@@ -105,7 +116,16 @@ BILL_DAYS_TO_DUE = int(get_required('BILL_DAYS_TO_DUE'))
 # Send reminders how many days after previous due date?
 REMINDER_GRACE_DAYS = int(get_required('REMINDER_GRACE_DAYS'))
 ENABLE_REMINDERS = config.get('ENABLE_REMINDERS', False)
+
+# A member whose dissociation waits for the end of the paid period is reminded
+# of it by email this many days before that day. 0: not reminded.
+DISSOCIATION_REMINDER_DAYS = int(config.get('DISSOCIATION_REMINDER_DAYS', 45))
+# Only a dissociation requested more than this many days before the end of the
+# paid period is reminded of: the member may have forgotten it by then.
+DISSOCIATION_REMINDER_MIN_WAIT_DAYS = int(config.get('DISSOCIATION_REMINDER_MIN_WAIT_DAYS', 120))
 BILL_ATTACH_PDF = config.get('BILL_ATTACH_PDF', True)
+# Email bills and reminders carry an HTML version beside the plain text
+BILL_HTML_EMAIL = config.get('BILL_HTML_EMAIL', True)
 # If set, a copy of reminders is sent to account@domain
 UNIX_EMAIL_DOMAIN = config.get('UNIX_EMAIL_DOMAIN', None)
 
@@ -220,6 +240,9 @@ INSTALLED_APPS = (
 )
 
 MIDDLEWARE = (
+    # Sends Referrer-Policy: same-origin, so links to other sites don't
+    # reveal which member's page they were followed from.
+    'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',

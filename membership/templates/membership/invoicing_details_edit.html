@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% load i18n %}
+
+{% block content %}
+<a href="{% url "membership_edit" membership.id %}">{% trans "Back to member overview" %}</a>
+<hr />
+<h2>{% trans "Invoicing details" %}: #{{ membership.id }} {{ membership.name }}</h2>
+{% if is_new %}
+<p>{% trans "This member has no invoicing details yet and is invoiced by email. They are created when you save." %}</p>
+{% endif %}
+<p>
+  <a href="{% url "bill_preview_pdf" membership.id %}" target="_blank">{% trans "Open an example bill (PDF)" %}</a>
+</p>
+{% if membership.organization %}{% include "membership/organization_lookup_links.html" %}{% endif %}
+
+<form method="POST">{% csrf_token %}
+<table class="details">
+  <tr class="section"><th colspan="2">{% trans "How bills are sent" %}</th></tr>
+  {% if not membership.organization %}<tr><td colspan="2" class="note">{% trans "A person's e-invoice address is a bank account number, and it comes only from the order the member makes in their own online bank. It can not be typed or changed here, even when the member asks. You can end the e-invoice by choosing email; after that it starts again only from a new order in the bank." %}</td></tr>{% endif %}
+  {% include "membership/details_field.html" with field=form.channel %}
+  {% if form.non_field_errors %}<tr class="error"><th></th><td>{{ form.non_field_errors }}</td></tr>{% endif %}
+  {% include "membership/details_field.html" with field=form.einvoice_address %}
+  {% include "membership/details_field.html" with field=form.einvoice_operator %}
+  {% for warning in warnings %}<tr class="alert"><th>{% trans "Check" %}</th><td>{{ warning }}</td></tr>
+  {% endfor %}
+  {% include "membership/details_field.html" with field=form.einvoice_only %}
+
+  <tr class="section"><th colspan="2">{% trans "References on the invoice" %}</th></tr>
+  {% include "membership/details_field.html" with field=form.buyer_reference %}
+  {% include "membership/details_field.html" with field=form.order_number %}
+  {% include "membership/details_field.html" with field=form.accounting_reference %}
+  {% include "membership/details_field.html" with field=form.agreement_number %}
+  {% include "membership/details_field.html" with field=form.contact_person %}
+
+  <tr class="section"><th colspan="2">{% trans "Payment term" %}</th></tr>
+  {% include "membership/details_field.html" with field=form.payment_term_days %}
+
+  {% if details.active_since or details.cancelled_on %}<tr class="section"><th colspan="2">{% trans "Validity of e-invoicing" %}</th></tr>{% endif %}
+  {% if details.active_since %}<tr><th>{% trans "E-invoicing active since" %}</th><td>{{ details.active_since|date:"SHORT_DATE_FORMAT" }}</td></tr>{% endif %}
+  {% if details.cancelled_on %}<tr><th>{% trans "E-invoicing cancelled on" %}</th><td>{{ details.cancelled_on|date:"SHORT_DATE_FORMAT" }}</td></tr>{% endif %}
+  {% if perms.membership.manage_members %}<tr><th></th><td><input type="submit" value="{% trans "Save changes" %}" /></td></tr>{% endif %}
+</table>
+</form>
+
+<hr />
+
+{% if logentries %}
+<h2>{% trans "Event log" %}</h2>
+<table class="event_log">
+  <tr class="header_row">
+    <td>{% trans "Time"|capfirst %}</td>
+    <td>{% trans "Actions"|capfirst %}</td>
+    <td>{% trans "Modifer"|capfirst %}</td>
+    <td>
+      <div class="loginner table">
+        <div class="header_row header_tr">
+          <div class="key td">{% trans "Record"|capfirst %}</div>
+          <div class="old td">{% trans "Old"|capfirst %}</div>
+          <div class="new td">{% trans "New"|capfirst %}</div>
+        </div>
+      </div>
+    </td>
+  </tr>
+{% for logentry in logentries %}
+  <tr>
+    <td>{{ logentry.action_time|date:"j.n.Y H:i" }}</td>
+    <td>{{ logentry.action_flag_str}}</td>
+    <td>{{ logentry.user }}</td>
+    <td>
+      <div class="loginner table">{% for key, old, new in logentry.change_list %}
+        <div class="tr">
+          <div class="key td">{% trans key|capfirst %}</div>
+          <div class="old td">{% if old %}{{ old }}{% else %}-{% endif %}</div>
+          <div class="new td">{% if new %}{{ new }}{% else %}-{% endif %}</div>
+        </div>
+      {% endfor %}</div>
+    </td>
+  </tr>
+{% endfor %}
+</table>
+{% endif %}
+{% endblock %}
