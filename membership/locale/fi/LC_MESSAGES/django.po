@@ -1128,3 +1128,866 @@ msgstr "Jäsen %s muutettu yhteisöjäseneksi onnistuneesti."
 #: membership/views.py:1038
 msgid "Recipient e-mail address"
 msgstr "Vastaanottajan sähköpostiosoite"
+
+msgid "Dissociation pending until"
+msgstr "Eron voi käsitellä vasta"
+
+msgid "the e-invoice address in the notification is not valid"
+msgstr "ilmoituksen e-laskuosoite ei kelpaa"
+
+msgid "Reminder of the dissociation sent"
+msgstr "Muistutus erosta lähetetty"
+
+msgid "Reminded of it by email on"
+msgstr "Muistutettu siitä sähköpostilla"
+
+msgid "Is reminded of it by email on"
+msgstr "Muistutetaan siitä sähköpostilla"
+
+#, python-format
+msgid ""
+"If the dissociation waits for the end of the paid period, the member is "
+"reminded of it by email on %(date)s."
+msgstr ""
+"Jos ero ajastetaan maksetun kauden loppuun, jäsenelle lähetetään siitä "
+"muistutus sähköpostilla %(date)s."
+
+msgid "Right away"
+msgstr "Heti"
+
+#, python-format
+msgid "When the paid period ends (%s)"
+msgstr "Kun maksettu kausi päättyy (%s)"
+
+msgid "Dissociation can be handled"
+msgstr "Eron voi käsitellä"
+
+msgid "Requests dissociation on"
+msgstr "Pyytää eroa"
+
+msgid ""
+"Dissociation can't wait for the end of the paid period, because the member "
+"has unpaid bills."
+msgstr ""
+"Eroa ei voi ajastaa maksetun kauden loppuun, koska jäsenellä on maksamattomia "
+"laskuja."
+
+msgid ""
+"Dissociation can't wait for the end of the paid period, because the member "
+"has no current billing cycle."
+msgstr ""
+"Eroa ei voi ajastaa maksetun kauden loppuun, koska jäsenellä ei ole "
+"voimassa olevaa laskutuskautta."
+
+msgid "E-invoice"
+msgstr "Verkkolasku"
+
+msgid "An e-invoice address has 8 to 35 letters and digits."
+msgstr "Verkkolaskuosoitteessa on 8–35 kirjainta ja numeroa."
+
+msgid "An operator code has 4 to 35 letters and digits."
+msgstr "Operaattoritunnuksessa on 4–35 kirjainta ja numeroa."
+
+msgid "Only one line, without semicolons."
+msgstr "Vain yksi rivi, ei puolipisteitä."
+
+msgid "Invoicing channel"
+msgstr "Laskutuskanava"
+
+msgid "E-invoice address"
+msgstr "Verkkolaskuosoite"
+
+msgid "E-invoice operator"
+msgstr "Verkkolaskuoperaattori"
+
+msgid "Buyer reference"
+msgstr "Ostajan viite"
+
+msgid "Order number"
+msgstr "Tilausnumero"
+
+msgid "Accounting reference"
+msgstr "Tiliöintiviite"
+
+msgid "Agreement number"
+msgstr "Sopimusnumero"
+
+msgid "Contact person for invoices"
+msgstr "Laskujen yhteyshenkilö"
+
+msgid "Payment term in days"
+msgstr "Maksuaika päivinä"
+
+msgid "E-invoice only"
+msgstr "Vain verkkolasku"
+
+msgid "The member does not accept bills by email."
+msgstr "Jäsen ei ota vastaan laskuja sähköpostilla."
+
+msgid "E-invoicing active since"
+msgstr "Verkkolaskutus voimassa alkaen"
+
+msgid "E-invoicing cancelled on"
+msgstr "Verkkolaskutus peruttu"
+
+msgid "Invoicing details created"
+msgstr "Laskutustiedot luotu"
+
+msgid "Invoicing details changed"
+msgstr "Laskutustietoja muutettu"
+
+msgid "Give both the e-invoice address and the operator, or neither."
+msgstr "Anna sekä verkkolaskuosoite että operaattori tai jätä molemmat tyhjiksi."
+
+msgid "The e-invoice channel needs an e-invoice address and an operator."
+msgstr "Verkkolaskukanava vaatii verkkolaskuosoitteen ja operaattorin."
+
+msgid "E-invoice only needs the e-invoice channel."
+msgstr "Vain verkkolasku -valinta vaatii verkkolaskukanavan."
+
+msgid "The e-invoice address starts with 0037 but does not contain the member's business ID."
+msgstr "Verkkolaskuosoite alkaa 0037, mutta siinä ei ole jäsenen Y-tunnusta."
+
+msgid "A street address can have at most three lines."
+msgstr "Katuosoitteessa voi olla enintään kolme riviä."
+
+msgid "A line of a street address can have at most 40 characters."
+msgstr "Katuosoitteen rivillä voi olla enintään 40 merkkiä."
+
+msgid "Invoicing details saved."
+msgstr "Laskutustiedot tallennettu."
+
+msgid "Invoicing details not saved."
+msgstr "Laskutustietoja ei tallennettu."
+
+msgid "Edit invoicing details"
+msgstr "Muokkaa laskutustietoja"
+
+msgid "Invoicing details"
+msgstr "Laskutustiedot"
+
+msgid "This member has no invoicing details yet and is invoiced by email. They are created when you save."
+msgstr "Jäsenellä ei ole vielä laskutustietoja, ja laskut lähetetään sähköpostilla. Tiedot luodaan tallennettaessa."
+
+msgid "Email bill"
+msgstr "Sähköpostilasku"
+
+msgid "This is not a valid business ID. Check the number."
+msgstr "Y-tunnus ei ole kelvollinen. Tarkista numero."
+
+msgid "The official name, as in the register"
+msgstr "Virallinen nimi rekisterin mukaan"
+
+msgid "For example 1234567-8"
+msgstr "Esimerkiksi 1234567-8"
+
+msgid "General address of the organization"
+msgstr "Yhteisön yleinen osoite"
+
+msgid "Questions or details for the board. Not for invoicing instructions."
+msgstr "Kysymyksiä tai lisätietoja hallitukselle. Ei laskutusohjeita."
+
+msgid "Invoicing e-mail"
+msgstr "Laskutussähköposti"
+
+msgid "The operator's code, for example 003721291126 or a bank's BIC"
+msgstr "Operaattorin tunnus, esimerkiksi 003721291126 tai pankin BIC"
+
+msgid "Invoicing street address"
+msgstr "Laskutuksen katuosoite"
+
+msgid "Invoicing postal code"
+msgstr "Laskutuksen postinumero"
+
+msgid "Invoicing post office"
+msgstr "Laskutuksen postitoimipaikka"
+
+msgid "Mobile number"
+msgstr "Matkapuhelinnumero"
+
+msgid "The password of the user account is sent here by SMS. Also used for reminders of unpaid bills."
+msgstr "Numeroon lähetetään käyttäjätunnuksen salasana ja mahdolliset maksumuistutukset."
+
+msgid "Name"
+msgstr "Nimi"
+
+msgid "A person or a role, for example a shared mailbox"
+msgstr "Henkilö tai rooli, esimerkiksi yhteinen postilaatikko"
+
+msgid "Invoicing"
+msgstr "Laskutus"
+
+msgid "References on the invoice"
+msgstr "Laskulle tulevat viitteet"
+
+msgid "Optional. Fill in only what your invoice handling requires."
+msgstr "Vapaaehtoinen. Täytä vain ne, joita laskujenkäsittelynne vaatii."
+
+msgid "Invoicing postal address"
+msgstr "Laskutuksen postiosoite"
+
+msgid "Optional. Paper reminders are sent here. Leave empty to use the address of the organization."
+msgstr "Vapaaehtoinen. Paperiset muistutukset lähetetään tähän osoitteeseen. Jätä tyhjäksi, jos käytetään yhteisön osoitetta."
+
+msgid "Yes"
+msgstr "Kyllä"
+
+msgid "Give both the name and the e-mail of the technical contact, or neither."
+msgstr "Anna teknisen yhteystiedon nimi ja sähköposti tai jätä molemmat tyhjiksi."
+
+msgid "Fill in the whole invoicing address or leave it empty."
+msgstr "Täytä koko laskutusosoite tai jätä se tyhjäksi."
+
+msgid "The e-invoice address starts with 0037 but does not contain your business ID. Please check it."
+msgstr "Verkkolaskuosoite alkaa 0037, mutta siinä ei ole Y-tunnustanne. Tarkista osoite."
+
+msgid "Please check the application."
+msgstr "Tarkista hakemuksen tiedot."
+
+msgid "Fields marked with * are required."
+msgstr "Tähdellä (*) merkityt kentät ovat pakollisia."
+
+msgid "Continue to check the details"
+msgstr "Jatka tietojen tarkistukseen"
+
+msgid "Check the details. The application is sent only when you press the button at the end of the page."
+msgstr "Tarkista tiedot. Hakemus lähetetään vasta, kun painat sivun lopussa olevaa painiketta."
+
+msgid "Go back to change the details"
+msgstr "Palaa muuttamaan tietoja"
+
+msgid "If you want to cancel the application, contact the board by e-mail: hallitus at tuki dot kapsi dot fi."
+msgstr "Jos haluat perua hakemuksen, ota yhteyttä hallitukseen sähköpostitse: hallitus ät tuki piste kapsi piste fi."
+
+msgid "Organization details"
+msgstr "Yhteisön tiedot"
+
+msgid "Bills are sent here unless you use e-invoices. Payment reminders are always sent here."
+msgstr "Laskut lähetetään tähän osoitteeseen, jos ette käytä verkkolaskua. Maksumuistutukset lähetetään aina tähän osoitteeseen."
+
+msgid "For example an OVT code or an IBAN-form address"
+msgstr "Esimerkiksi OVT-tunnus tai IBAN-muotoinen osoite"
+
+msgid "Optional. Fill in both fields to receive the bills as e-invoices and not by e-mail. Sending of e-invoices starts later; until then all bills are sent by e-mail."
+msgstr "Vapaaehtoinen. Täytä molemmat kentät, jos haluatte laskut verkkolaskuina sähköpostin sijaan. Verkkolaskujen lähetys otetaan käyttöön myöhemmin; siihen asti kaikki laskut lähetetään sähköpostilla."
+
+msgid "Optional. Who we contact about technical matters, and who can handle technical matters on behalf of the organization."
+msgstr "Vapaaehtoinen. Keneen otamme yhteyttä teknisissä asioissa ja kuka voi hoitaa yhteisön puolesta teknisiä asioita."
+
+msgid "Postal address"
+msgstr "Postiosoite"
+
+msgid "Other contact details"
+msgstr "Muut yhteystiedot"
+
+msgid "User account"
+msgstr "Käyttäjätunnus"
+
+#, python-format
+msgid "The association's website has the <a target=\"_blank\" href=\"%(register_url)s\">privacy statement of the member register</a> and the <a target=\"_blank\" href=\"%(info_url)s\">handling times of applications and other information</a>."
+msgstr "Yhdistyksen verkkosivuilta löytyy <a target=\"_blank\" href=\"%(register_url)s\">jäsenrekisterin rekisteriseloste</a> sekä <a target=\"_blank\" href=\"%(info_url)s\">hakemuksen käsittelyajat ja muuta tietoa</a>."
+
+msgid "You can check the details on the next page before the application is sent."
+msgstr "Voit tarkistaa tiedot seuraavalla sivulla ennen hakemuksen lähettämistä."
+
+msgid "Every member automatically gets a shell user account, the e-mail address account@kapsi.fi and web space."
+msgstr "Kaikkien jäsenien käytettävissä on automaattisesti shell-käyttäjätunnus, sähköpostiosoite tunnus@kapsi.fi ja kotisivutila."
+
+msgid "The user name must be of this form:"
+msgstr "Tunnuksen on oltava seuraavaa muotoa:"
+
+msgid "Allowed characters are the letters a-z and digits"
+msgstr "Sallittuja merkkejä ovat kirjaimet a-z ja numerot"
+
+msgid "The first character must be a letter"
+msgstr "Ensimmäisen merkin on oltava kirjain"
+
+msgid "A full stop or a hyphen is not recommended"
+msgstr "Pistettä tai viivaa ei suositella"
+
+msgid "Additional details"
+msgstr "Lisätiedot"
+
+msgid "MySQL database"
+msgstr "MySQL-tietokanta"
+
+msgid "PostgreSQL database"
+msgstr "PostgreSQL-tietokanta"
+
+msgid "Website at account.kapsi.fi"
+msgstr "Verkkosivut osoitteessa käyttäjätunnus.kapsi.fi"
+
+msgid "Bills are sent"
+msgstr "Laskut lähetetään"
+
+msgid "As e-invoices, once sending them starts. Until then by e-mail."
+msgstr "Verkkolaskuina, kun niiden lähetys alkaa. Siihen asti sähköpostilla."
+
+msgid "By e-mail"
+msgstr "Sähköpostilla"
+
+msgid "Leave empty to use the member's own address."
+msgstr "Jätä tyhjäksi, jos käytetään jäsenen omaa osoitetta."
+
+msgid "Fill in the whole address or leave it empty."
+msgstr "Täytä koko osoite tai jätä se tyhjäksi."
+
+msgid "Application received. A confirmation is sent to the e-mail address given in the application."
+msgstr "Hakemus vastaanotettu. Vahvistus lähetetään hakemuksessa annettuun sähköpostiosoitteeseen."
+
+msgid "Supporting member application"
+msgstr "Kannatusjäsenen hakemus"
+
+msgid "Supporting member's application form for organizations"
+msgstr "Kannatusjäsenen hakemuslomake yhteisöille ja yrityksille"
+
+msgid "Supporting member's application form for persons"
+msgstr "Kannatusjäsenen hakemuslomake yksityishenkilöille"
+
+msgid "This is the supporting membership application form for associations, companies and other organizations. A supporting member supports the association and gets no user account or services."
+msgstr "Tämä on yhdistyksille, yrityksille ja muille yhteisöille tarkoitettu kannatusjäsenen hakemuslomake. Kannatusjäsen tukee yhdistyksen toimintaa eikä saa käyttäjätunnusta tai palveluita."
+
+msgid "This is the supporting membership application form for private persons. A supporting member supports the association and gets no user account or services."
+msgstr "Tämä on yksityishenkilöille tarkoitettu kannatusjäsenen hakemuslomake. Kannatusjäsen tukee yhdistyksen toimintaa eikä saa käyttäjätunnusta tai palveluita."
+
+msgid "Optional. Used for reminders of unpaid bills."
+msgstr "Vapaaehtoinen. Numeroon lähetetään mahdolliset maksumuistutukset."
+
+msgid "Personal details"
+msgstr "Henkilötiedot"
+
+msgid "Bills and reminders are sent here."
+msgstr "Laskut ja muistutukset lähetetään tähän osoitteeseen."
+
+msgid "Open an example bill (PDF)"
+msgstr "Avaa esimerkkilasku (PDF)"
+
+msgid "This is the membership application form for non-profit organizations with legal capacity, such as registered associations. A company can apply for supporting membership."
+msgstr "Tämä on voittoa tavoittelemattomille oikeuskelpoisille yhteisöille, kuten rekisteröidyille yhdistyksille, tarkoitettu jäsenhakemuslomake. Yritys voi hakea kannatusjäseneksi."
+
+msgid "Only when the member requires another payment term than usual. Used for the due date of new bills and reminders."
+msgstr "Vain jos jäsen vaatii tavallisesta poikkeavan maksuajan. Käytetään uusien laskujen ja muistutusten eräpäivään."
+
+msgid "An invoice can carry only one piece of allocation data for automatic handling: buyer reference, order number or accounting reference. More than one is filled in."
+msgstr "Laskulla voi olla automaattista käsittelyä varten vain yksi kohdistustieto: ostajan viite, tilausnumero tai tiliöintiviite. Nyt on täytetty useampi."
+
+msgid "An invoice can carry only one of these for automatic handling: buyer reference, order number or accounting reference. You have filled in more than one. Please check which one your invoice handling requires."
+msgstr "Laskulla voi olla automaattista käsittelyä varten vain yksi näistä: ostajan viite, tilausnumero tai tiliöintiviite. Olet täyttänyt useamman. Tarkista, minkä laskujenkäsittelynne vaatii."
+
+msgid "How bills are sent"
+msgstr "Laskujen lähetys"
+
+msgid "Payment term"
+msgstr "Maksuaika"
+
+msgid "Validity of e-invoicing"
+msgstr "Verkkolaskutuksen voimassaolo"
+
+msgid "A contact needs a name: the name of the organization or the name of a person. To get rid of a billing or technical contact, remove it on the member's page."
+msgstr "Yhteystiedolla on oltava nimi: yhteisön nimi tai henkilön nimi. Jos haluat poistaa laskutusyhteystiedon tai teknisen yhteystiedon, poista se jäsenen sivulta."
+
+#, python-format
+msgid "Removed contact %s."
+msgstr "Yhteystieto %s poistettu."
+
+msgid "Remove billing contact"
+msgstr "Poista laskutusyhteystieto"
+
+msgid "Remove technical contact"
+msgstr "Poista tekninen yhteystieto"
+
+msgid "This contact is empty."
+msgstr "Tämä yhteystieto on tyhjä."
+
+msgid "After this the member's bills and reminders go to the member's own contact."
+msgstr "Tämän jälkeen jäsenen laskut ja muistutukset lähetetään jäsenen omaan yhteystietoon."
+
+msgid "The contact is deleted and can't be brought back."
+msgstr "Yhteystieto poistetaan, eikä sitä voi palauttaa."
+
+msgid "Remove contact"
+msgstr "Poista yhteystieto"
+
+msgid "remove"
+msgstr "poista"
+
+msgid "Search by business ID"
+msgstr "Hae Y-tunnuksella"
+
+msgid "Search by name"
+msgstr "Hae nimellä"
+
+msgid "E-invoicing paused on"
+msgstr "Tauko alkoi"
+
+msgid "Set when an e-invoice could not be delivered. Bills go by email while the date is set."
+msgstr "Asetetaan, kun e-laskua ei voitu toimittaa. Laskut lähetetään sähköpostilla niin kauan kuin päivämäärä on asetettu."
+
+msgid "Reason for the pause"
+msgstr "Tauon syy"
+
+msgid "Told about the e-invoice on"
+msgstr "E-laskusta kerrottu"
+
+msgid "paused"
+msgstr "tauolla"
+
+msgid "Letter"
+msgstr "Kirje"
+
+msgid "Not sent yet"
+msgstr "Ei vielä lähetetty"
+
+msgid "Being delivered"
+msgstr "Toimitettavana"
+
+msgid "Delivered"
+msgstr "Toimitettu"
+
+msgid "Failed"
+msgstr "Epäonnistunut"
+
+msgid "Not delivered, replaced by an email bill"
+msgstr "Ei toimitettu, korvattu sähköpostilaskulla"
+
+msgid "Identifier"
+msgstr "Tunniste"
+
+msgid "Route"
+msgstr "Reitti"
+
+msgid "Destination"
+msgstr "Kohde"
+
+msgid "Latest message"
+msgstr "Viimeisin viesti"
+
+msgid "Sent"
+msgstr "Lähetetty"
+
+msgid "Status checked"
+msgstr "Tila tarkistettu"
+
+msgid "Accepted: the name matches"
+msgstr "Hyväksytty: nimi täsmää"
+
+msgid "No such member"
+msgstr "Jäsentä ei löydy"
+
+msgid "E-invoicing ended by the payer"
+msgstr "Maksaja lopetti e-laskun"
+
+msgid "Approved by an administrator"
+msgstr "Ylläpitäjän hyväksymä"
+
+msgid "Dismissed"
+msgstr "Hylätty"
+
+msgid "Message identifier"
+msgstr "Sanoman tunniste"
+
+msgid "Received"
+msgstr "Saapunut"
+
+msgid "Action"
+msgstr "Toiminto"
+
+msgid "Name of the payer"
+msgstr "Maksajan nimi"
+
+msgid "Identifier given by the payer"
+msgstr "Maksajan antama tunniste"
+
+msgid "State"
+msgstr "Tila"
+
+msgid "Remove after"
+msgstr "Poistopäivä"
+
+msgid "E-invoices"
+msgstr "E-laskut"
+
+msgid "Sending through the e-invoice operator is switched off: all bills go by email."
+msgstr "Lähetys verkkolaskuoperaattorin kautta on pois päältä: kaikki laskut lähetetään sähköpostilla."
+
+#, python-format
+msgid "Trial: an e-invoice order is taken into use automatically only for members %(trial_members)s. Orders of other members wait here for a person."
+msgstr "Kokeilu: e-laskutilaus otetaan automaattisesti käyttöön vain jäsenille %(trial_members)s. Muiden jäsenten tilaukset jäävät tänne odottamaan käsittelyä."
+
+msgid "Reception notifications waiting for a person"
+msgstr "Käsittelyä odottavat vastaanottoilmoitukset"
+
+msgid "Decision"
+msgstr "Päätös"
+
+msgid "None."
+msgstr "Ei yhtään."
+
+msgid "E-invoices that were not delivered"
+msgstr "Toimittamatta jääneet e-laskut"
+
+msgid "Since"
+msgstr "Alkoi"
+
+msgid "Failed on"
+msgstr "Epäonnistui"
+
+msgid "Fallback sending by email"
+msgstr "Varalähetys sähköpostilla"
+
+msgid "no fallback: e-invoice only"
+msgstr "ei varalähetystä: vain verkkolasku"
+
+msgid "Reception notifications from banks"
+msgstr "Pankkien vastaanottoilmoitukset"
+
+msgid "Bills given to the e-invoice operator"
+msgstr "Verkkolaskuoperaattorille annetut laskut"
+
+msgid "Send reminders as letters"
+msgstr "Lähetä muistutukset kirjeinä"
+
+msgid "The reminders are given to the printing service of the e-invoice operator and marked as sent here."
+msgstr "Muistutukset annetaan verkkolaskuoperaattorin tulostuspalveluun ja merkitään täällä lähetetyiksi."
+
+msgid "Latest imported payment"
+msgstr "Viimeisin tuotu maksu"
+
+msgid "No payments have been imported."
+msgstr "Maksuja ei ole tuotu."
+
+msgid "It is more than %(payment_max_age)s days old. Somebody who has paid may get a letter: import the payments first."
+msgstr "Se on yli %(payment_max_age)s päivää vanha. Jo maksanut jäsen voi saada kirjeen: tuo maksut ensin."
+
+msgid "Send although payments have not been imported lately"
+msgstr "Lähetä, vaikka maksuja ei ole tuotu viime aikoina"
+
+msgid "You are not authorized to modify bills."
+msgstr "Sinulla ei ole oikeutta muokata laskuja."
+
+msgid "Write in the comment who ordered the e-invoice and why it is accepted."
+msgstr "Kirjoita kommenttiin, kuka tilasi e-laskun ja miksi tilaus hyväksytään."
+
+msgid "E-invoicing started for member %s."
+msgstr "E-laskutus aloitettu jäsenelle %s."
+
+msgid "Notification dismissed."
+msgstr "Ilmoitus hylätty."
+
+msgid "Removal date saved."
+msgstr "Poistopäivä tallennettu."
+
+msgid "This bill does not wait for sending any more."
+msgstr "Tämä lasku ei enää odota lähetystä."
+
+msgid "Bill %(bill)s was not sent: %(reason)s"
+msgstr "Laskua %(bill)s ei lähetetty: %(reason)s"
+
+msgid "Sending letters is not in use"
+msgstr "Kirjeiden lähetys ei ole käytössä"
+
+msgid "Not sent: import the payments first, or tick the box to send anyway."
+msgstr "Ei lähetetty: tuo maksut ensin tai rastita ruutu lähettääksesi silti."
+
+msgid "Reminders sent as letters: %d"
+msgstr "Kirjeinä lähetettyjä muistutuksia: %d"
+
+msgid "Member %(member)s: not sent, tried again on the daily run: %(reason)s"
+msgstr "Jäsen %(member)s: ei lähetetty, yritetään uudelleen päivittäisessä ajossa: %(reason)s"
+
+msgid "E-invoice ordered in an online bank"
+msgstr "E-lasku tilattu verkkopankissa"
+
+msgid "E-invoice order approved by an administrator"
+msgstr "Ylläpitäjä hyväksyi e-laskutilauksen"
+
+msgid "E-invoice ended in an online bank"
+msgstr "E-lasku lopetettu verkkopankissa"
+
+msgid "E-invoicing paused: an e-invoice was not delivered"
+msgstr "E-laskutus tauolle: e-laskua ei voitu toimittaa"
+
+msgid "Pause ended: the e-invoice address was corrected"
+msgstr "Tauko päättyi: verkkolaskuosoite korjattu"
+
+msgid "Invoicing channel changed by an administrator"
+msgstr "Ylläpitäjä vaihtoi laskutustavan"
+
+msgid "Event"
+msgstr "Tapahtuma"
+
+msgid "A letter is sent at the earliest %(letters_wait_days)s days after the second email reminder."
+msgstr "Kirje lähetetään aikaisintaan %(letters_wait_days)s päivää toisen sähköpostimuistutuksen jälkeen."
+
+msgid "Ready to be sent"
+msgstr "Valmiina lähetettäväksi"
+
+msgid "Still waiting"
+msgstr "Vielä odottamassa"
+
+msgid "kept while the agreement is in use"
+msgstr "säilytetään niin kauan kuin sopimus on käytössä"
+
+msgid "agreement ended, payer's details removed"
+msgstr "sopimus päättynyt, maksajan tiedot poistettu"
+
+msgid "Changes in how members are invoiced"
+msgstr "Laskutustavan muutokset"
+
+msgid "Month"
+msgstr "Kuukausi"
+
+msgid "Give the date as day.month.year, for example 1.2.2027."
+msgstr "Anna päivämäärä muodossa päivä.kuukausi.vuosi, esimerkiksi 1.2.2027."
+
+msgid "When approving: who ordered the e-invoice and why it is accepted."
+msgstr "Hyväksyttäessä: kuka tilasi e-laskun ja miksi tilaus hyväksytään."
+
+msgid "Waits"
+msgstr "Odottaa"
+
+msgid "Approve: start e-invoicing for the member"
+msgstr "Hyväksy: aloita jäsenen e-laskutus"
+
+msgid "Dismiss: nothing changes for the member"
+msgstr "Hylkää: jäsenelle ei muutu mikään"
+
+msgid "Copy of the bill by email"
+msgstr "Kopio laskusta sähköpostitse"
+
+msgid "Each bill sent as an e-invoice is also emailed, marked as a copy."
+msgstr "Jokainen verkko- tai e-laskuna lähetetty lasku lähetetään myös sähköpostilla, kopioksi merkittynä."
+
+msgid "A member who accepts nothing but e-invoices can not get a copy by email."
+msgstr "Jäsen, joka ottaa vastaan vain verkkolaskuja, ei voi saada kopiota sähköpostitse."
+
+#, python-format
+msgid "Find the cause and correct the address in the member's invoicing details if needed. \"Send the Finvoice again\" gives the same bill to the e-invoice operator again; it does not send an email. If the bill is still undelivered %(fallback_days)s days after the failure, it is emailed to the member as a fallback on the day shown and e-invoicing is paused for the member."
+msgstr "Selvitä syy ja korjaa osoite tarvittaessa jäsenen laskutustietoihin. \"Lähetä Finvoice uudelleen\" antaa saman laskun uudelleen verkkolaskuoperaattorille; se ei lähetä sähköpostia. Jos lasku on yhä toimittamatta %(fallback_days)s päivää epäonnistumisen jälkeen, se lähetetään jäsenelle varalta sähköpostilla taulukossa näkyvänä päivänä ja jäsenen e-laskutus menee tauolle."
+
+msgid "Send the Finvoice again"
+msgstr "Lähetä Finvoice uudelleen"
+
+msgid "Back to e-invoices"
+msgstr "Takaisin e-laskuihin"
+
+msgid "Reception notification"
+msgstr "Vastaanottoilmoitus"
+
+msgid "no such member found"
+msgstr "jäsentä ei löytynyt"
+
+msgid "Approve only when you know who ordered and why, for example a parent paying for a child. The member is told by email when e-invoicing starts."
+msgstr "Hyväksy vain, kun tiedät, kuka tilasi ja miksi, esimerkiksi kun vanhempi maksaa lapsen jäsenmaksun. Jäsenelle kerrotaan sähköpostilla, kun e-laskutus alkaa."
+
+msgid "An e-invoice could not be delivered, so these members get their bills by email until the pause ends."
+msgstr "Verkko- tai e-laskua ei voitu toimittaa, joten nämä jäsenet saavat laskunsa sähköpostilla, kunnes tauko päättyy."
+
+msgid "Companies and associations"
+msgstr "Yhteisöt"
+
+msgid "Ask the member for the right e-invoice address and operator and correct them in the invoicing details: that ends the pause, and the next bill goes out as an e-invoice."
+msgstr "Pyydä jäseneltä oikea verkkolaskuosoite ja operaattori ja korjaa ne laskutustietoihin: tauko päättyy siihen, ja seuraava lasku lähtee verkkolaskuna."
+
+msgid "Persons"
+msgstr "Henkilöt"
+
+msgid "The pause ends when the member orders the e-invoice again in their own bank."
+msgstr "Tauko päättyy, kun jäsen tilaa e-laskun uudelleen omassa pankissaan."
+
+#, python-format
+msgid "These e-invoice orders made in an online bank could not be taken into use automatically; the reason is shown in the State column. The member still gets bills by email. Open a notification to approve or dismiss the order or to change the day it is removed. A notification is removed %(keep_days)s days after its arrival unless the day is changed."
+msgstr "Näitä verkkopankissa tehtyjä e-laskutilauksia ei voitu ottaa käyttöön automaattisesti; syy näkyy Tila-sarakkeessa. Jäsen saa laskunsa edelleen sähköpostilla. Avaa ilmoitus, kun haluat hyväksyä tai hylätä tilauksen tai muuttaa poistopäivää. Ilmoitus poistetaan %(keep_days)s päivän kuluttua saapumisesta, ellei päivää muuteta."
+
+msgid "Waiting for handling"
+msgstr "Käsittelyä odottavat"
+
+msgid "Delivery problems"
+msgstr "Toimitusongelmat"
+
+msgid "Paused"
+msgstr "Tauolla"
+
+msgid "Comment saved."
+msgstr "Kommentti tallennettu."
+
+msgid "Changes not saved."
+msgstr "Muutoksia ei tallennettu."
+
+#, python-format
+msgid "Bill %s sent again as an e-invoice."
+msgstr "Lasku %s lähetetty uudelleen verkko-/e-laskuna."
+
+msgid "Direct payment"
+msgstr "Suoramaksu"
+
+msgid "A person's e-invoice starts only from the order the member makes in their own online bank."
+msgstr "Henkilöjäsenen e-lasku alkaa vain tilauksesta, jonka jäsen tekee omassa verkkopankissaan."
+
+msgid "A person's e-invoice address is a bank account number, and it comes only from the order the member makes in their own online bank. It can not be typed or changed here, even when the member asks. You can end the e-invoice by choosing email; after that it starts again only from a new order in the bank."
+msgstr "Henkilöjäsenen e-laskuosoite on pankkitilin numero, ja se tulee vain tilauksesta, jonka jäsen tekee omassa verkkopankissaan. Sitä ei voi kirjoittaa tai muuttaa tässä, vaikka jäsen pyytäisi. Voit lopettaa e-laskun valitsemalla sähköpostin; sen jälkeen e-lasku alkaa uudelleen vain uudesta tilauksesta pankissa."
+
+msgid "the payer asked for direct payment, which we do not offer"
+msgstr "maksaja pyysi suoramaksua, jota emme tarjoa"
+
+msgid "the notification has no e-invoice address"
+msgstr "ilmoituksessa ei ole e-laskuosoitetta"
+
+msgid "ordered for another payment reason than the one on our e-invoices"
+msgstr "tilattu eri maksuaiheelle kuin e-laskuissamme on"
+
+msgid "the name of the payer does not match the member"
+msgstr "maksajan nimi ei täsmää jäseneen"
+
+msgid "e-invoicing is on trial, and the member is not in the trial"
+msgstr "e-laskutus on kokeilussa, eikä jäsen ole mukana kokeilussa"
+
+msgid "Waits for handling"
+msgstr "Odottaa käsittelyä"
+
+msgid "New order"
+msgstr "Uusi tilaus"
+
+msgid "Change to an order"
+msgstr "Tilauksen muutos"
+
+msgid "Order ended"
+msgstr "Tilaus päättyi"
+
+msgid "Language"
+msgstr "Kieli"
+
+msgid "Other identifier given by the payer"
+msgstr "Maksajan antama toinen tunniste"
+
+msgid "Identifier of the payer from the bank"
+msgstr "Pankin antama maksajan tunniste"
+
+msgid "Notification made in the bank"
+msgstr "Ilmoitus tehty pankissa"
+
+msgid "Payment reason"
+msgstr "Laskutusaihe"
+
+msgid "Due day wished by the payer"
+msgstr "Maksajan toivoma eräpäivä"
+
+msgid "Billing period wished by the payer"
+msgstr "Maksajan toivoma laskutusjakso"
+
+msgid "once a year"
+msgstr "kerran vuodessa"
+
+msgid "twice a year"
+msgstr "puolivuosittain"
+
+msgid "four times a year"
+msgstr "neljännesvuosittain"
+
+msgid "every second month"
+msgstr "joka toinen kuukausi"
+
+msgid "every month"
+msgstr "kerran kuussa"
+
+msgid "Notification"
+msgstr "Ilmoitus"
+
+msgid "Given by the payer in the online bank"
+msgstr "Maksajan verkkopankissa antamat tiedot"
+
+msgid "Bank of the payer"
+msgstr "Maksajan pankki"
+
+msgid "Handling"
+msgstr "Käsittely"
+
+msgid "The payer has no online bank and asked the bank to pay the bills automatically. We do not offer direct payment, so this can only be dismissed. Contact the member: bills still come by email."
+msgstr "Maksajalla ei ole verkkopankkia, ja hän pyysi pankkia maksamaan laskut automaattisesti. Emme tarjoa suoramaksua, joten ilmoituksen voi vain hylätä. Ota yhteyttä jäseneen: laskut tulevat edelleen sähköpostilla."
+
+msgid "Handled notifications"
+msgstr "Käsitellyt ilmoitukset"
+
+msgid "Sent bills"
+msgstr "Lähetetyt laskut"
+
+msgid "Changes"
+msgstr "Muutokset"
+
+msgid "Statistics"
+msgstr "Tilastot"
+
+msgid "Handled reception notifications"
+msgstr "Käsitellyt vastaanottoilmoitukset"
+
+msgid "The pause ends when the e-invoice address or the operator is corrected here."
+msgstr "Tauko päättyy, kun verkkolaskuosoite tai operaattori korjataan tässä."
+
+msgid "Members invoiced by e-invoice now"
+msgstr "Verkko- ja e-laskulla laskutettavat jäsenet nyt"
+
+msgid "B2B: companies and associations"
+msgstr "B2B: yhteisöt"
+
+msgid "B2C: persons"
+msgstr "B2C: henkilöt"
+
+msgid "Of these paused"
+msgstr "Näistä tauolla"
+
+msgid "Bills sent through the e-invoice operator per month"
+msgstr "Verkkolaskuoperaattorin kautta lähetetyt laskut kuukausittain"
+
+msgid "A bill is counted once, in the month it was first sent. The change from the month before is in brackets."
+msgstr "Lasku lasketaan kerran, sinä kuukautena jona se lähetettiin ensimmäisen kerran. Muutos edelliseen kuukauteen on suluissa."
+
+msgid "B2B e-invoices"
+msgstr "B2B-laskut"
+
+msgid "B2C e-invoices"
+msgstr "B2C-laskut"
+
+msgid "Letters"
+msgstr "Kirjeet"
+
+msgid "Changes in how members are invoiced per month"
+msgstr "Laskutustavan muutokset kuukausittain"
+
+msgid "The notification and the details of the payer are removed after this day if e-invoicing has not started from it. Move the day later when the matter is still being looked into."
+msgstr "Ilmoitus ja maksajan tiedot poistetaan tämän päivän jälkeen, jos e-laskutus ei ole alkanut ilmoituksen perusteella. Siirrä päivää myöhemmäksi, jos asian selvittely on kesken."
+
+msgid "Member number"
+msgstr "Jäsennumero"
+
+msgid "Found by the identifier the payer gave. Change it only when you are sure the payer meant another member, for example when the identifier has a typing error. The e-invoices of the payer go to this member."
+msgstr "Löydetty maksajan antamalla tunnisteella. Muuta vain, kun olet varma, että maksaja tarkoitti toista jäsentä, esimerkiksi kun tunnisteessa on kirjoitusvirhe. Maksajan e-laskut kohdistuvat tälle jäsenelle."
+
+msgid "No approved or pre-approved person member has this number."
+msgstr "Tällä numerolla ei ole hyväksyttyä tai esihyväksyttyä henkilöjäsentä."
+
+msgid "Give the member the e-invoices are for."
+msgstr "Anna jäsen, jonka e-laskuista on kyse."
+
+msgid "Member of the notification changed."
+msgstr "Ilmoituksen jäsen vaihdettu."
+
+msgid "E-invoicing fault"
+msgstr "E-laskutus tauolla"
+
+msgid "The e-invoice is chosen but not in use: bills go by email until the fault ends."
+msgstr "Verkko- tai e-lasku on valittu, mutta se ei ole käytössä: laskut lähtevät sähköpostilla, kunnes tauko päättyy."
+
+msgid "Reason"
+msgstr "Syy"
+
+msgid "Ends"
+msgstr "Päättyy"
+
+msgid "Not in use"
+msgstr "Ei käytössä"
+
+msgid "Check"
+msgstr "Tarkista"
+
+msgid "%(help)s When empty, the usual payment term of %(days)s days is used."
+msgstr "%(help)s Tyhjänä käytetään tavallista maksuaikaa, joka on %(days)s päivää."

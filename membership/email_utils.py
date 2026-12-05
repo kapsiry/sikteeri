@@ -4,10 +4,11 @@
 from django.conf import settings
 from django.utils.translation import gettext_lazy as _
 from django.core import mail
-from django.core.mail import EmailMessage
+from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.template.loader import render_to_string
 
 import logging
+from datetime import datetime
 logger = logging.getLogger("membership.email_utils")
 
 
@@ -27,6 +28,22 @@ def unix_email(membership):
         except Alias.DoesNotExist:
             pass
     return None
+
+
+def billing_copies():
+    """The bcc list and the headers that copy an email about billing to
+    BILLING_CC_EMAIL, when that is set."""
+    if not settings.BILLING_CC_EMAIL:
+        return [], {}
+    return [settings.BILLING_CC_EMAIL], {'CC': settings.BILLING_CC_EMAIL}
+
+
+def billing_message(subject, body, to):
+    """An email to a member from the billing address. A copy goes to
+    BILLING_CC_EMAIL like of bills, so that the people who answer members
+    see what members have been told."""
+    copies, headers = billing_copies()
+    return EmailMessage(subject, body, settings.BILLING_FROM_EMAIL, to, copies, headers=headers)
 
 
 # Signal handlers
@@ -50,20 +67,14 @@ def bill_sender(sender, instance=None, **kwargs):
     else:
         attachments = []
 
-    if settings.BILLING_CC_EMAIL is not None:
-        email = EmailMessage(instance.bill_subject(),
-                             instance.render_as_text(),
-                             settings.BILLING_FROM_EMAIL,
-                             to,
-                             [settings.BILLING_CC_EMAIL],
-                             attachments=attachments,
-                             headers={'CC': settings.BILLING_CC_EMAIL})
-    else:
-        email = EmailMessage(instance.bill_subject(),
-                             instance.render_as_text(),
-                             settings.BILLING_FROM_EMAIL,
-                             to,
-                             attachments=attachments)
+    # A note before the bill, for example why it comes by email this time,
+    # is added by the templates from instance.email_preface
+    copies, headers = billing_copies()
+    email = EmailMultiAlternatives(instance.bill_subject(), instance.render_as_text(),
+                                   settings.BILLING_FROM_EMAIL, to, copies, attachments=attachments,
+                                   headers=headers)
+    if settings.BILL_HTML_EMAIL:
+        email.attach_alternative(instance.render_as_html(), 'text/html')
     connection = mail.get_connection()
     connection.send_messages([email])
     logger.info('A bill sent as email to %s: %s' % (",".join(to),
@@ -78,6 +89,7 @@ def preapprove_email_sender(sender, instance=None, user=None, **kwargs):
         'membership': instance,
         'membership_type': MEMBER_TYPES_DICT[instance.type],
         'services': Service.objects.filter(owner=instance),
+        'einvoice_instructions': instance.can_order_einvoice(),
         'user': user
         })
     sysadmin_email = EmailMessage(_('Kapsi member application %i') % instance.id,
@@ -87,6 +99,13 @@ def preapprove_email_sender(sender, instance=None, user=None, **kwargs):
                                   headers = {'Reply-To': instance.email_to()})
     connection = mail.get_connection()
     connection.send_messages([sysadmin_email])
+    if instance.can_order_einvoice():
+        # The email told how to order the e-invoice: no separate notice later
+        from .models import InvoicingDetails
+        details, created = InvoicingDetails.objects.get_or_create(membership=instance)
+        if not details.einvoice_offer_sent:
+            details.einvoice_offer_sent = datetime.now().date()
+            details.save()
     logger.info('A preapprove email sent to %s (%s) by %s' % (str(instance),
                                                                instance.billing_email(),
                                                                user))

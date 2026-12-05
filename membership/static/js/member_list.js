@@ -47,9 +47,15 @@ function makeMembershipDetailObject(id) {
 	obj.table.html("");
 
 	function addRow (elem, title, key) {
+	    // Fields that don't apply to this member, such as the year of
+	    // birth of an organization, are left out
+	    var value = data.attr(key);
+	    if (value === undefined || value === "" || value === "None") {
+		return;
+	    }
 	    var rowElem = $("<tr>").addClass("table_row");
 	    rowElem.append($("<td>").html(title).addClass("key_column"));
-	    rowElem.append($("<td>").html(data.attr(key)).addClass("value_column"));
+	    rowElem.append($("<td>").html(value).addClass("value_column"));
 	    elem.append(rowElem);
 	}
 	addRow(obj.table, gettext("Type"), "type");
@@ -64,6 +70,51 @@ function makeMembershipDetailObject(id) {
 	addRow(obj.table, gettext("Business ID"), "organization_registration_number");
 	addRow(obj.table, gettext("Services"), "services");
 	addRow(obj.table, gettext("Additional information"), "extra_info");
+    }
+    return obj;
+}
+
+/**
+ * Creates invoicing detail objects: how the member is invoiced and the
+ * e-invoicing details.
+ */
+function makeInvoicingDetailObject (id) {
+    var obj = $("<div>").addClass("contact_details").addClass("invoicing_details");
+    obj.table = $("<table>").addClass("infobox");
+    obj.title = $("<a>").html(gettext("Invoicing")).addClass("member_detail_title");
+    obj.title.click(function(){return function(){obj.table.slideToggle();}}());
+    obj.append(obj.title);
+    obj.append(obj.table);
+
+    obj.populate = function(obj) {
+	var invoicing = memberDetailStore[id]["invoicing"];
+	obj.table.html("");
+	if (invoicing === undefined) {
+	    return false;
+	}
+	var data = $(invoicing);
+
+	function addRow (elem, title, key) {
+	    if (data.attr(key) === undefined || data.attr(key) == "") {
+		return;
+	    }
+	    var rowElem = $("<tr>").addClass("table_row");
+	    rowElem.append($("<td>").html(title).addClass("key_column"));
+	    rowElem.append($("<td>").html(data.attr(key)).addClass("value_column"));
+	    elem.append(rowElem);
+	}
+	addRow(obj.table, gettext("Invoicing channel"), "channel");
+	addRow(obj.table, gettext("Invoicing e-mail"), "billing_email");
+	addRow(obj.table, gettext("E-invoice address"), "einvoice_address");
+	addRow(obj.table, gettext("E-invoice operator"), "einvoice_operator");
+	addRow(obj.table, gettext("E-invoice only"), "einvoice_only");
+	addRow(obj.table, gettext("Buyer reference"), "buyer_reference");
+	addRow(obj.table, gettext("Order number"), "order_number");
+	addRow(obj.table, gettext("Accounting reference"), "accounting_reference");
+	addRow(obj.table, gettext("Agreement number"), "agreement_number");
+	addRow(obj.table, gettext("Contact person for invoices"), "contact_person");
+	addRow(obj.table, gettext("Payment term in days"), "payment_term_days");
+	return true;
     }
     return obj;
 }
@@ -179,6 +230,9 @@ function addMemberDetails (item) {
     item.organizationContactDetails = makeContactDetailObject(item.attr("id"), "organization");
     item.memberDetails.append(item.organizationContactDetails);
 
+    item.invoicingDetails = makeInvoicingDetailObject(item.attr("id"));
+    item.memberDetails.append(item.invoicingDetails);
+
     item.membershipEvents = makeMembershipEventsObject(item.attr("id"));
     item.memberDetails.append(item.membershipEvents);
 
@@ -213,6 +267,9 @@ function addMemberDetails (item) {
 				     }
 				     if (!item.organizationContactDetails.populate(item.organizationContactDetails, "organization")) {
 					 item.organizationContactDetails.hide();
+				     }
+				     if (!item.invoicingDetails.populate(item.invoicingDetails)) {
+					 item.invoicingDetails.hide();
 				     }
 				     if (!item.membershipEvents.populate(item.membershipEvents)) {
 					 item.membershipEvents.hide();

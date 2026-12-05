@@ -21,11 +21,17 @@ Hakemuksen tiedot:
   SMS-numero:    {{ membership.organization.sms }}
   Sähköposti:    {{ membership.organization.email }}
 {% endif %}
-Pyydetyt jäsenpalvelut:
+{% if services %}Pyydetyt jäsenpalvelut:
 {% for service in services %}- {{ service }}
-{% endfor %}
+{% endfor %}{% endif %}
 {% if membership.extra_info %}Lisätietoja:
 {{ membership.extra_info|safe }}
+
+{% endif %}{% if einvoice_instructions %}Jäsenmaksun saa e-laskuna verkkopankkiin. Tilaa e-lasku omassa
+verkkopankissasi: valitse laskuttajaksi Kapsi Internet-käyttäjät ry
+ja anna jäsennumerosi {{ membership.id }}. Tilaajan nimen on oltava sama kuin
+jäsenen. Jos tilaus ei ehdi perille ennen ensimmäistä laskua, se
+lasku tulee sähköpostilla ja seuraavat e-laskuina.
 
 {% endif %}Tutustu myös:
 

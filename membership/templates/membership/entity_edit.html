@@ -5,7 +5,8 @@
 
 {% block content %}
 {% if memberid != None and not bill and not payment %}
-<a href="{% url "membership_edit" memberid %}">{% trans "Back to member overview" %}</a>
+<a href="{% url "membership_edit" memberid %}">{% trans "Back to member overview" %}</a>{% if bill_preview_member %}<br />
+<a href="{% url "bill_preview_pdf" bill_preview_member.id %}" target="_blank">{% trans "Open an example bill (PDF)" %}</a>{% endif %}
 <hr />
 {% endif %}
 {% if cycle %}
@@ -16,13 +17,7 @@
     <li><a href="{% url "bill_edit" bill.id %}"
       >{% if bill.is_reminder %}{% trans "Reminder" %} {{bill.id}} ({{bill.reminder_count}}){% else %}{% trans "Bill" %} {{bill.id}}{% endif %}</a>
       
-     {% if bill.type == 'E' %}
-                @
-     {% elif bill.type == 'S' %}
-                &#x1f4f1;
-     {% elif bill.type == 'P' %}
-                &#x2709;
-     {% endif %}
+     <span title="{{ bill.get_type_display }}">{% if bill.type == 'E' %}@{% elif bill.type == 'S' %}&#x1f4f1;{% elif bill.type == 'P' %}&#x2709;{% elif bill.type == 'I' %}&#x1f3e6;{% endif %}</span>
      {% trans "sent" %} {{ bill.created|naturalday }},
      {% trans "due on" %} {{ bill.due_date|naturalday }}
      ({% if cycle.is_paid %}{% trans "paid" %}{% else %}{% trans "not paid" %}{% endif %})

@@ -9,3 +9,4 @@ Pillow
 psycopg2-binary
 reportlab
 sqlparse
+lxml

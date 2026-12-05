@@ -219,33 +219,6 @@
     </p>
   </fieldset>
 
-  <fieldset class="wide"><legend>Tietojen julkaisu jäsenlistassa</legend>
-
-  <p class="introduction">
-    Halutessasi voit syöttää tiedot, jotka näytetään yhdistyksen verkkosivujen <a target="_blank"
-    href="https://www.kapsi.fi/yhdistys/jasenlista.html">jäsenlistassa</a>. Tietojen julkaisu on
-    vapaaehtoista.
-  </p>
-
-  <p class="checkbox{% if form.public_memberlist.errors %} error{% endif %}">
-    {{ form.public_memberlist }}
-    <label for="id_public_memberlist">{{ form.public_memberlist.label }}</label>
-    <span class="help">{{ form.public_memberlist.help_text }}</span>
-    {% for error in form.public_memberlist.errors %}
-    <span class="error{% if form.public_memberlist.help_text %} newline{% endif %}">{{ error }}</span>
-    {% endfor %}
-  </p>
-
-  <p{% if form.homepage.errors %} class="error"{% endif %}>
-    <label for="id_homepage">{{ form.homepage.label }}</label>
-    {{ form.homepage }}{% if form.homepage.help_text %}
-    <span class="help">{{ form.homepage.help_text }}</span>{% endif %}
-    {% for error in form.homepage.errors %}
-    <span class="error{% if form.homepage.help_text %} newline{% endif %}">{{ error }}</span>
-    {% endfor %}
-  </p>
-
-  </fieldset>
   <fieldset class="wide"><legend>Lisätiedot</legend>
   <p>
 	<span class="help">{{ form.extra_info.help_text }}</span>
@@ -254,24 +227,6 @@
     <span class="error{% if form.extra_info.help_text %} newline{% endif %}">{{ error }}</span>
     {% endfor %}
   </p>
-  </fieldset>
-  <fieldset class="wide">
-	{% for error in form.poll.errors %}
-		<span class="error">{{ error }}</span>
-	{% endfor %}
-	<legend>Miten kuulit Kapsista?</legend>
-	{% for radio in form.poll %}
-		<p> <span class="radio">{{ radio.tag }}</span>{% trans radio.choice_label %}
-			{% if radio.choice_value == "other" %}
-			<input type="text" value="" name="poll_other" class="form-input">
-			{% for error in form.poll_other.errors %}
-			<span class="error{% if from.poll_other.help_text %} newline{% endif %}">{{ error }}</span>
-			{% endfor %}
-			{% endif %}</p>
-	{% endfor %}
-	<p>
-
-	</p>
   </fieldset>
   <p>
     <label for="submit_button"></label>
