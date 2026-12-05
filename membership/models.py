@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import logging
 from django.core.files.storage import FileSystemStorage
 from membership.billing.pdf_utils import get_bill_pdf, create_reminder_pdf
@@ -18,6 +18,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.db import models
 from django.db import transaction
 from django.db.models import Q, Sum, Count
+from django.utils import formats
 from django.utils.translation import gettext_lazy as _
 import django.utils.timezone
 from django.conf import settings
@@ -1015,15 +1016,14 @@ class Bill(models.Model):
         return False
 
     # FIXME: different template based on class? should this code be here?
-    def render_as_text(self):
-        """
-        Renders the object as text suitable for sending as e-mail.
-        """
+    def email_context(self):
+        """The template (without its ending) and the values for the bill
+        as an email, shared by the text and the HTML version."""
         membership = self.billingcycle.membership
         vat = Decimal(self.billingcycle.get_vat_percentage()) / Decimal(100)
         if not self.is_reminder():
             non_vat_amount = (self.billingcycle.sum / (Decimal(1) + vat))
-            return render_to_string('membership/bill.txt', {
+            template, context = 'membership/bill', {
                 'membership_type' : MEMBER_TYPES_DICT[membership.type],
                 'membership_type_raw' : membership.type,
                 'is_organization': membership.organization is not None,
@@ -1053,12 +1053,12 @@ class Bill(models.Model):
                                      refnum = self.billingcycle.reference_number,
                                      duedate = self.due_date,
                                      euros = self.billingcycle.sum)
-                })
+                }
         else:
             amount_paid = self.billingcycle.amount_paid()
             sum = self.billingcycle.sum - amount_paid
             non_vat_amount = sum / (Decimal(1) + vat)
-            return render_to_string('membership/reminder.txt', {
+            template, context = 'membership/reminder', {
                 'membership_type' : MEMBER_TYPES_DICT[membership.type],
                 'membership_type_raw' : membership.type,
                 'is_organization': membership.organization is not None,
@@ -1092,7 +1092,51 @@ class Bill(models.Model):
                                      refnum = self.billingcycle.reference_number,
                                      duedate = None,
                                      euros = sum)
-                })
+                }
+
+        # The amounts in one column, their last digits under each other
+        width = 70 if not self.is_reminder() else 68
+
+        def row(label, value):
+            value = '%s euroa' % formats.number_format(value, 2)
+            return label.ljust(width - len(value) - 1) + ' ' + value
+
+        short = lambda day: formats.date_format(day, 'SHORT_DATE_FORMAT')
+        period = '%s - %s' % (short(self.billingcycle.start), short(self.billingcycle.end_date()))
+        context['period'] = period
+        # The rows add up to the total: on a reminder the whole fee, less
+        # what has been paid
+        # Rounded to cents here, the tax as what is left, so that the text
+        # and the HTML part show the same amounts and they add up
+        gross = self.billingcycle.sum if self.is_reminder() else context['sum']
+        fee = (gross / (Decimal(1) + vat)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        fee_vat = gross - fee
+        context['fee_amount'] = fee
+        context['fee_vat_amount'] = fee_vat
+        context['paid_amount'] = -(context.get('amount_paid') or 0)
+        context['rows'] = {
+            'fee': row('Jäsenmaksu %s %s' % (str(context['membership_type']).ljust(15), period), fee),
+            'vat': row('Arvonlisävero %s %%' % formats.number_format(context['vat_percentage'], 0), fee_vat),
+            'paid': row('Aiemmat suoritukset', context['paid_amount']),
+            'total': row('Maksettava yhteensä' if self.is_reminder() else 'Loppusumma yhteensä', context['sum']),
+        }
+        context['is_reminder'] = self.is_reminder()
+        context['organization_reg_id'] = settings.ORGANIZATION_REG_ID
+        context['business_id'] = settings.BUSINESS_ID
+        context['billing_from'] = emailutils.parseaddr(settings.BILLING_FROM_EMAIL)[1]
+        return template, context
+
+    def render_as_text(self):
+        """
+        Renders the object as text suitable for sending as e-mail.
+        """
+        template, context = self.email_context()
+        return render_to_string(template + '.txt', context)
+
+    def render_as_html(self):
+        """The same bill as HTML, for the email programs that show it."""
+        template, context = self.email_context()
+        return render_to_string('membership/bill_email.html', context)
 
     def generate_pdf(self):
         """

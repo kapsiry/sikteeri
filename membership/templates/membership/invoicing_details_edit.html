@@ -8,6 +8,9 @@
 {% if is_new %}
 <p>{% trans "This member has no invoicing details yet and is invoiced by email. They are created when you save." %}</p>
 {% endif %}
+<p>
+  <a href="{% url "bill_preview_pdf" membership.id %}" target="_blank">{% trans "Open an example bill (PDF)" %}</a>
+</p>
 {% if membership.organization %}{% include "membership/organization_lookup_links.html" %}{% endif %}
 
 <form method="POST">{% csrf_token %}

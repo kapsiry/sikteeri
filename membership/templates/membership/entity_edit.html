@@ -5,7 +5,8 @@
 
 {% block content %}
 {% if memberid != None and not bill and not payment %}
-<a href="{% url "membership_edit" memberid %}">{% trans "Back to member overview" %}</a>
+<a href="{% url "membership_edit" memberid %}">{% trans "Back to member overview" %}</a>{% if bill_preview_member %}<br />
+<a href="{% url "bill_preview_pdf" bill_preview_member.id %}" target="_blank">{% trans "Open an example bill (PDF)" %}</a>{% endif %}
 <hr />
 {% endif %}
 {% if cycle %}

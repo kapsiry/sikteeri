@@ -1456,6 +1456,9 @@ msgstr "Henkilötiedot"
 msgid "Bills and reminders are sent here."
 msgstr "Laskut ja muistutukset lähetetään tähän osoitteeseen."
 
+msgid "Open an example bill (PDF)"
+msgstr "Avaa esimerkkilasku (PDF)"
+
 msgid "This is the membership application form for non-profit organizations with legal capacity, such as registered associations. A company can apply for supporting membership."
 msgstr "Tämä on voittoa tavoittelemattomille oikeuskelpoisille yhteisöille, kuten rekisteröidyille yhdistyksille, tarkoitettu jäsenhakemuslomake. Yritys voi hakea kannatusjäseneksi."
 
