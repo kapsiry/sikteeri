@@ -530,6 +530,13 @@ class PDFTemplate(object):
             sum = cycle.sum
             non_vat_amount = (cycle.sum / (Decimal(1) + vat))
 
+        # How the first bill of the cycle went out, for the text of a reminder
+        original_as_einvoice = ''
+        first = cycle.first_bill()
+        if first is not None and first.billdelivery_set.filter(route='I').exclude(status='R').exists():
+            original_as_einvoice = ('verkkolaskuna' if cycle.membership.organization_id
+                                    else 'e-laskuna verkkopankkiin')
+
         # Select due date. The bar code must carry the same date as the text.
         if self.__type__ == 'reminder':
             barcode_due_date = None
@@ -603,6 +610,8 @@ class PDFTemplate(object):
             'date': date.strftime("%d.%m.%Y"),
             'latest_payment_date': latest_payments.strftime('%d.%m.%Y'),
             'member_id': cycle.membership.id,
+            'einvoice_info': cycle.membership.einvoice_info(),
+            'original_as_einvoice': original_as_einvoice,
             'due_date': due_date,
             'barcode_due_date': barcode_due_date,
             'email': membercontact.email,

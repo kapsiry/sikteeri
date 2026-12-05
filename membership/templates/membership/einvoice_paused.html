@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% load i18n %}
+
+{% block content %}
+{% include "membership/einvoice_pages.html" %}
+<p>{% trans "An e-invoice could not be delivered, so these members get their bills by email until the pause ends." %}</p>
+<h3>{% trans "Companies and associations" %}</h3>
+<p>{% trans "Ask the member for the right e-invoice address and operator and correct them in the invoicing details: that ends the pause, and the next bill goes out as an e-invoice." %}</p>
+{% include "membership/einvoice_paused_table.html" with paused=paused_organizations %}
+<h3>{% trans "Persons" %}</h3>
+<p>{% trans "The pause ends when the member orders the e-invoice again in their own bank." %}</p>
+{% include "membership/einvoice_paused_table.html" with paused=paused_persons %}
+{% endblock %}

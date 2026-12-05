@@ -10,6 +10,8 @@ from membership.reference_numbers import barcode_4, group_right,\
     generate_membership_bill_reference_number
 
 import traceback
+import textwrap
+import uuid
 from email import utils as emailutils
 
 from io import StringIO, BytesIO
@@ -80,10 +82,13 @@ MEMBER_STATUS_DICT = tupletuple_to_dict(MEMBER_STATUS)
 BILL_EMAIL = 'E'
 BILL_PAPER = 'P'
 BILL_SMS = 'S'
+# Given to the e-invoice operator to be delivered as an e-invoice
+BILL_EINVOICE = 'I'
 BILL_TYPES = (
-    (BILL_EMAIL, _('Email')),
+    (BILL_EMAIL, _('Email bill')),
     (BILL_PAPER, _('Paper')),
-    (BILL_SMS, _('SMS'))
+    (BILL_SMS, _('SMS')),
+    (BILL_EINVOICE, _('E-invoice')),
 )
 BILL_TYPES_DICT = tupletuple_to_dict(BILL_TYPES)
 
@@ -386,6 +391,47 @@ class Membership(models.Model):
         if details is not None and details.payment_term_days:
             return details.payment_term_days
         return settings.BILL_DAYS_TO_DUE
+
+    def is_leaving(self):
+        """Dissociation is requested (also when it waits for the end of the
+        paid period) or done, or the member is deleted: no future bills."""
+        return self.status in (STATUS_DIS_REQUESTED, STATUS_DISASSOCIATED, STATUS_DELETED)
+
+    def can_order_einvoice(self):
+        """True for a person member when the e-invoice can be ordered in
+        online banks. Organizations give their e-invoice address to us.
+        A member who is leaving is not told to order anything."""
+        return bool(settings.EINVOICE_ORDERING_OPEN and self.person_id and not self.organization_id
+                    and not self.is_leaving())
+
+    def einvoice_info(self):
+        """What a bill or a reminder tells this member about getting bills
+        as e-invoices, or None: nothing for a member who already gets them,
+        for a member who is leaving, or when we do not send them."""
+        if self.is_leaving():
+            return None
+        details = InvoicingDetails.objects.filter(membership=self).first()
+        if (details is not None and details.channel == INVOICING_CHANNEL_EINVOICE
+                and not details.einvoice_paused_on):
+            return None
+        billing_email = emailutils.parseaddr(settings.BILLING_FROM_EMAIL)[1]
+        if self.organization_id:
+            if not (settings.MAVENTA_ENABLED and settings.EINVOICE_ORGANIZATION_OFFER):
+                return None
+            return {'title': 'Verkkolasku',
+                    'text': 'Jäsenmaksulaskun saa myös verkkolaskuna. Ilmoita verkkolaskuosoitteenne ja '
+                            'välittäjän tunnus sähköpostilla osoitteeseen %s. Muutos koskee seuraavia '
+                            'laskuja.' % billing_email}
+        if self.can_order_einvoice():
+            return {'title': 'E-lasku',
+                    'text': 'Jäsenmaksun saa myös e-laskuna verkkopankkiin. Tilaa e-lasku omassa '
+                            'verkkopankissasi: valitse laskuttajaksi Kapsi Internet-käyttäjät ry ja anna '
+                            'jäsennumerosi %d. Tilaajan nimen on oltava sama kuin jäsenen. Tilaus koskee '
+                            'seuraavia laskuja.' % self.id,
+                    'note': 'Jos tilasit e-laskun jo aiemmin ja sait tämän viestin silti sähköpostilla, '
+                            'tilaajan nimi ei täsmännyt jäsentietoihimme. Ota silloin yhteyttä vastaamalla '
+                            'tähän viestiin.'}
+        return None
 
     def billing_address_contact(self):
         """The contact whose postal address bills and paper reminders use.
@@ -987,7 +1033,8 @@ class Bill(models.Model):
     created = models.DateTimeField(auto_now_add=True, verbose_name=_('Created'))
     last_changed = models.DateTimeField(auto_now=True, verbose_name=_('Last changed'))
     pdf_file = models.FileField(upload_to="bill_pdfs", storage=cache_storage, null=True)
-    type = models.CharField(max_length=1, choices=BILL_TYPES, blank=False, null=False, verbose_name=_('Bill type'), default='E')
+    type = models.CharField(max_length=1, choices=BILL_TYPES, blank=False, null=False, verbose_name=_('Bill type'),
+                            default=BILL_EMAIL)
     logs = property(_get_logs)
 
     def is_due(self):
@@ -1120,7 +1167,13 @@ class Bill(models.Model):
             'paid': row('Aiemmat suoritukset', context['paid_amount']),
             'total': row('Maksettava yhteensä' if self.is_reminder() else 'Loppusumma yhteensä', context['sum']),
         }
+        info = membership.einvoice_info()
+        if info:
+            info = dict(info, wrapped=textwrap.fill(info['text'], width),
+                        wrapped_note=textwrap.fill(info['note'], width) if info.get('note') else '')
+        context['einvoice_info'] = info
         context['is_reminder'] = self.is_reminder()
+        context['preface'] = (getattr(self, 'email_preface', None) or '').strip()
         context['organization_reg_id'] = settings.ORGANIZATION_REG_ID
         context['business_id'] = settings.BUSINESS_ID
         context['billing_from'] = emailutils.parseaddr(settings.BILLING_FROM_EMAIL)[1]
@@ -1161,12 +1214,63 @@ class Bill(models.Model):
                 membership.email, repr(Bill)))
         self.billingcycle.save()
 
+    def uses_einvoice(self):
+        """True when this bill goes out as an e-invoice instead of an email.
+
+        Reminders go by email also to e-invoice receivers, except to members
+        who accept nothing but e-invoices.
+        """
+        if not settings.MAVENTA_ENABLED:
+            return False
+        details = InvoicingDetails.objects.filter(membership=self.billingcycle.membership).first()
+        if details is None or details.channel != INVOICING_CHANNEL_EINVOICE:
+            return False
+        if details.einvoice_paused_on:
+            return False
+        return details.einvoice_only or not self.is_reminder()
+
+    def send(self):
+        """Sends the bill the way the member is invoiced."""
+        if self.billingcycle.sum > 0 and self.uses_einvoice():
+            from membership.billing import maventa  # here to prevent import loop
+            delivery = maventa.send_bill(self)
+            # A copy only of an e-invoice the operator has: when sending
+            # is tried again and succeeds, the copy goes then
+            if delivery.sent:
+                self.send_email_copy()
+        else:
+            self.send_as_email()
+
+    def send_email_copy(self):
+        """Emails a bill that went out as an e-invoice, marked as a copy,
+        to a member who has asked for that. A copy that can not be sent
+        does not stop the e-invoice."""
+        membership = self.billingcycle.membership
+        details = InvoicingDetails.objects.filter(membership=membership).first()
+        if details is None or not details.email_copy or details.einvoice_only:
+            return False
+        self.email_preface = render_to_string('membership/einvoice_copy_note.txt', {
+            'is_organization': membership.organization is not None})
+        self.is_email_copy = True
+        try:
+            self.send_as_email()
+        except Exception as error:
+            logger.error('Copy of bill %s not emailed: %s' % (self.id, error))
+            return False
+        finally:
+            self.email_preface = ''
+            self.is_email_copy = False
+        return True
+
     def bill_subject(self):
         if not self.is_reminder():
             subject = settings.BILL_SUBJECT
         else:
             subject = settings.REMINDER_SUBJECT
-        return subject.format(id=self.id)
+        subject = subject.format(id=self.id)
+        if getattr(self, 'is_email_copy', False):
+            subject = 'Kopio: %s' % subject
+        return subject
 
     def reference_number(self):
         return self.billingcycle.reference_number
@@ -1284,14 +1388,30 @@ class InvoicingDetails(models.Model):
     einvoice_only = models.BooleanField(
         default=False, verbose_name=_('E-invoice only'),
         help_text=_('The member does not accept bills by email.'))
+    email_copy = models.BooleanField(
+        default=False, verbose_name=_('Copy of the bill by email'),
+        help_text=_('Each bill sent as an e-invoice is also emailed, marked as a copy.'))
     active_since = models.DateField(blank=True, null=True, verbose_name=_('E-invoicing active since'))
     cancelled_on = models.DateField(blank=True, null=True, verbose_name=_('E-invoicing cancelled on'))
+    # Our own state, separate from the agreement above: an e-invoice could
+    # not be delivered, so bills go by email until the member orders again
+    # or an administrator empties the date
+    einvoice_paused_on = models.DateField(
+        blank=True, null=True, verbose_name=_('E-invoicing paused on'),
+        help_text=_('Set when an e-invoice could not be delivered. Bills go by email while the date is set.'))
+    einvoice_paused_reason = models.CharField(max_length=255, blank=True, validators=[validate_single_line],
+                                              verbose_name=_('Reason for the pause'))
+    # The member is told once that the fee can be ordered as an e-invoice
+    einvoice_offer_sent = models.DateField(blank=True, null=True, editable=False,
+                                           verbose_name=_('Told about the e-invoice on'))
     created = models.DateTimeField(auto_now_add=True, verbose_name=_('Invoicing details created'))
     last_changed = models.DateTimeField(auto_now=True, verbose_name=_('Invoicing details changed'))
 
     def __str__(self):
         if self.channel == INVOICING_CHANNEL_EINVOICE:
             text = '%s %s / %s' % (self.get_channel_display(), self.einvoice_address, self.einvoice_operator)
+            if self.einvoice_paused_on:
+                text = '%s, %s' % (text, _('paused'))
             return text
         return str(self.get_channel_display())
 
@@ -1299,6 +1419,8 @@ class InvoicingDetails(models.Model):
         # People copy these with spaces and in lower case
         self.einvoice_address = (self.einvoice_address or '').replace(' ', '').upper()
         self.einvoice_operator = (self.einvoice_operator or '').replace(' ', '').upper()
+        if not self.einvoice_paused_on:
+            self.einvoice_paused_reason = ''
         super(InvoicingDetails, self).clean_fields(exclude=exclude)
 
     def clean(self):
@@ -1310,6 +1432,8 @@ class InvoicingDetails(models.Model):
             errors['channel'] = _('The e-invoice channel needs an e-invoice address and an operator.')
         if self.einvoice_only and self.channel != INVOICING_CHANNEL_EINVOICE:
             errors['einvoice_only'] = _('E-invoice only needs the e-invoice channel.')
+        if self.einvoice_only and self.email_copy:
+            errors['email_copy'] = _('A member who accepts nothing but e-invoices can not get a copy by email.')
         if errors:
             raise ValidationError(errors)
 
@@ -1338,6 +1462,229 @@ class InvoicingDetails(models.Model):
         if self.einvoice_address.startswith('0037') and business_id and business_id not in self.einvoice_address:
             return _("The e-invoice address starts with 0037 but does not contain the member's business ID.")
         return None
+
+
+DELIVERY_EINVOICE = 'I'
+DELIVERY_PRINT = 'P'
+DELIVERY_ROUTES = (
+    (DELIVERY_EINVOICE, _('E-invoice')),
+    (DELIVERY_PRINT, _('Letter')),
+)
+
+DELIVERY_NEW = 'N'
+DELIVERY_PENDING = 'P'
+DELIVERY_DELIVERED = 'D'
+DELIVERY_FAILED = 'F'
+DELIVERY_REPLACED = 'R'
+DELIVERY_STATUSES = (
+    (DELIVERY_NEW, _('Not sent yet')),
+    (DELIVERY_PENDING, _('Being delivered')),
+    (DELIVERY_DELIVERED, _('Delivered')),
+    (DELIVERY_FAILED, _('Failed')),
+    (DELIVERY_REPLACED, _('Not delivered, replaced by an email bill')),
+)
+
+
+class BillDelivery(models.Model):
+    """A bill given to the e-invoice operator to be delivered as an e-invoice
+    or as a letter, and what the operator has told about it since."""
+    bill = models.ForeignKey('Bill', verbose_name=_('Bill'), on_delete=models.CASCADE)
+    # Our identifier for the sending. Sending again with the same identifier
+    # can't make a second invoice at the operator.
+    uuid = models.UUIDField(unique=True, default=uuid.uuid4, editable=False, verbose_name=_('Identifier'))
+    route = models.CharField(max_length=1, choices=DELIVERY_ROUTES, verbose_name=_('Route'))
+    status = models.CharField(max_length=1, choices=DELIVERY_STATUSES, default=DELIVERY_NEW,
+                              verbose_name=_('Status'))
+    destination = models.CharField(max_length=64, blank=True, verbose_name=_('Destination'))
+    message = models.TextField(blank=True, verbose_name=_('Latest message'))
+    created = models.DateTimeField(auto_now_add=True, verbose_name=_('Created'))
+    sent = models.DateTimeField(blank=True, null=True, verbose_name=_('Sent'))
+    last_checked = models.DateTimeField(blank=True, null=True, verbose_name=_('Status checked'))
+    failed = models.DateTimeField(blank=True, null=True, verbose_name=_('Failed'))
+
+    class Meta:
+        ordering = ('-created',)
+
+    def __str__(self):
+        return '%s %s: %s' % (self.get_route_display(), self.bill_id, self.get_status_display())
+
+
+NOTIFICATION_MATCHED = 'M'
+NOTIFICATION_WAITING = 'W'
+NOTIFICATION_UNMATCHED = 'U'
+NOTIFICATION_ENDED = 'E'
+NOTIFICATION_APPROVED = 'A'
+NOTIFICATION_DISMISSED = 'D'
+NOTIFICATION_STATES = (
+    (NOTIFICATION_MATCHED, _('Accepted: the name matches')),
+    (NOTIFICATION_WAITING, _('Waits for handling')),
+    (NOTIFICATION_UNMATCHED, _('No such member')),
+    (NOTIFICATION_ENDED, _('E-invoicing ended by the payer')),
+    (NOTIFICATION_APPROVED, _('Approved by an administrator')),
+    (NOTIFICATION_DISMISSED, _('Dismissed')),
+)
+
+
+class EinvoiceNotification(models.Model):
+    """A reception notification from a bank: somebody ordered, changed or
+    ended e-invoices for a member number in their online bank."""
+    message_id = models.CharField(max_length=128, unique=True, verbose_name=_('Message identifier'))
+    received = models.DateTimeField(auto_now_add=True, verbose_name=_('Received'))
+    action = models.CharField(max_length=8, verbose_name=_('Action'))
+    payer_name = models.CharField(max_length=128, blank=True, verbose_name=_('Name of the payer'))
+    identifier = models.CharField(max_length=64, blank=True, verbose_name=_('Identifier given by the payer'))
+    einvoice_address = models.CharField(max_length=35, blank=True, verbose_name=_('E-invoice address'))
+    einvoice_operator = models.CharField(max_length=35, blank=True, verbose_name=_('E-invoice operator'))
+    content = models.TextField(blank=True, verbose_name=_('Message'))
+    membership = models.ForeignKey('Membership', blank=True, null=True, verbose_name=_('Membership'),
+                                   on_delete=models.SET_NULL)
+    state = models.CharField(max_length=1, choices=NOTIFICATION_STATES, verbose_name=_('State'))
+    comment = models.CharField(max_length=255, blank=True, validators=[validate_single_line],
+                               verbose_name=_('Comment'))
+    # A notification that did not start e-invoicing has the name and the
+    # bank address of somebody who is not necessarily a member: it is not
+    # kept longer than it is of use
+    remove_after = models.DateField(blank=True, null=True, verbose_name=_('Remove after'))
+    # The payer has no online bank and asked the bank to pay our bills
+    # automatically (suoramaksu). We do not offer that: never taken into use
+    direct_payment = models.BooleanField(default=False, verbose_name=_('Direct payment'))
+    logs = property(_get_logs)
+
+    class Meta:
+        ordering = ('-received',)
+
+    def save(self, *args, **kwargs):
+        if not self.remove_after:
+            self.remove_after = (self.received or datetime.now()).date() + timedelta(
+                days=settings.EINVOICE_NOTIFICATION_KEEP_DAYS)
+        super(EinvoiceNotification, self).save(*args, **kwargs)
+
+    def is_open(self):
+        return self.state in (NOTIFICATION_WAITING, NOTIFICATION_UNMATCHED)
+
+    def has_payer_details(self):
+        return bool(self.payer_name or self.einvoice_address or self.content)
+
+    def can_be_approved(self):
+        return (self.state == NOTIFICATION_WAITING and self.membership_id is not None
+                and not self.direct_payment
+                and self.action != 'DELETE' and bool(self.einvoice_address and self.einvoice_operator))
+
+    def waiting_reason(self):
+        """Why a waiting notification did not start e-invoicing by itself.
+        Checked in the order they are checked when the notification comes."""
+        if self.state != NOTIFICATION_WAITING:
+            return ''
+        if self.direct_payment:
+            return _('the payer asked for direct payment, which we do not offer')
+        if not (self.einvoice_address and self.einvoice_operator):
+            return _('the notification has no e-invoice address')
+        if not self.has_valid_address():
+            return _('the e-invoice address in the notification is not valid')
+        from membership.billing import finvoice
+        try:
+            info = finvoice.parse_receiver_info(self.content)
+        except finvoice.FinvoiceError:
+            info = None
+        if (info is not None and settings.MAVENTA_PAYMENT_INSTRUCTION_ID
+                and info.payment_instruction_id != settings.MAVENTA_PAYMENT_INSTRUCTION_ID):
+            return _('ordered for another payment reason than the one on our e-invoices')
+        if self.membership is None or self.membership.person is None \
+                or not finvoice.names_match(self.payer_name, self.membership.person):
+            return _('the name of the payer does not match the member')
+        if self.held_by_trial():
+            return _('e-invoicing is on trial, and the member is not in the trial')
+        return ''
+
+    def has_valid_address(self):
+        """False when the address or the operator the bank gave would not
+        be accepted in the invoicing details."""
+        details = InvoicingDetails(einvoice_address=self.einvoice_address,
+                                   einvoice_operator=self.einvoice_operator)
+        checked = ('einvoice_address', 'einvoice_operator')
+        try:
+            details.clean_fields(exclude=[field.name for field in details._meta.fields
+                                          if field.name not in checked])
+        except ValidationError:
+            return False
+        return True
+
+    def held_by_trial(self):
+        """True while a trial is on and the member is not one of its members."""
+        return bool(settings.EINVOICE_TRIAL_MEMBERS
+                    and self.membership_id not in settings.EINVOICE_TRIAL_MEMBERS)
+
+    def action_text(self):
+        return {'ADD': _('New order'), 'CHANGE': _('Change to an order'),
+                'DELETE': _('Order ended')}.get(self.action, self.action)
+
+    def message_details(self):
+        """The rest of what the bank's message tells, as (label, value)
+        pairs for the person who decides. Empty when the message has been
+        removed."""
+        from membership.billing import finvoice
+        try:
+            info = finvoice.parse_receiver_info(self.content)
+        except finvoice.FinvoiceError:
+            return []
+        made = info.timestamp
+        try:
+            made = datetime.strptime(info.timestamp[:19], '%Y-%m-%dT%H:%M:%S').strftime('%d.%m.%Y %H:%M')
+        except ValueError:
+            pass
+        periods = {'1': _('once a year'), '2': _('twice a year'), '4': _('four times a year'),
+                   '6': _('every second month'), '12': _('every month')}
+        rows = [
+            (_('Postal address'), info.postal_address),
+            (_('Language'), info.language),
+            (_('Other identifier given by the payer'), ', '.join(info.identifiers[1:])),
+            (_('Identifier of the payer from the bank'), info.buyer_identifier),
+            (_('Reference number'), info.reference),
+            (_('Notification made in the bank'), made),
+            (_('Payment reason'), info.payment_instruction_id),
+            (_('Due day wished by the payer'), info.proposed_due_day),
+            (_('Billing period wished by the payer'), periods.get(info.proposed_period, info.proposed_period)),
+        ]
+        return [(label, value) for label, value in rows if value]
+
+    def state_text(self):
+        reason = self.waiting_reason()
+        if reason:
+            return '%s: %s' % (self.get_state_display(), reason)
+        return self.get_state_display()
+
+    def __str__(self):
+        return '%s %s: %s' % (self.action, self.identifier, self.get_state_display())
+
+
+INVOICING_EVENT_ORDERED = 'N'
+INVOICING_EVENT_APPROVED = 'A'
+INVOICING_EVENT_ENDED = 'E'
+INVOICING_EVENT_PAUSED = 'F'
+INVOICING_EVENT_RESUMED = 'R'
+INVOICING_EVENT_CHANGED = 'M'
+INVOICING_EVENTS = (
+    (INVOICING_EVENT_ORDERED, _('E-invoice ordered in an online bank')),
+    (INVOICING_EVENT_APPROVED, _('E-invoice order approved by an administrator')),
+    (INVOICING_EVENT_ENDED, _('E-invoice ended in an online bank')),
+    (INVOICING_EVENT_PAUSED, _('E-invoicing paused: an e-invoice was not delivered')),
+    (INVOICING_EVENT_RESUMED, _('Pause ended: the e-invoice address was corrected')),
+    (INVOICING_EVENT_CHANGED, _('Invoicing channel changed by an administrator')),
+)
+
+
+class InvoicingEvent(models.Model):
+    """A change in how a member is invoiced, for seeing that e-invoicing
+    is alive and which way members are moving. No details of the payer."""
+    membership = models.ForeignKey('Membership', verbose_name=_('Membership'), on_delete=models.CASCADE)
+    created = models.DateTimeField(auto_now_add=True, verbose_name=_('Created'))
+    event = models.CharField(max_length=1, choices=INVOICING_EVENTS, verbose_name=_('Event'))
+
+    class Meta:
+        ordering = ('-created', '-id')
+
+    def __str__(self):
+        return '%s %s' % (self.membership_id, self.get_event_display())
 
 
 class ApplicationPoll(models.Model):

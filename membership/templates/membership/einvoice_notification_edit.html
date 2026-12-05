@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% load i18n %}
+
+{% block content %}
+<a href="{% url "einvoice_status" %}">{% trans "Back to e-invoices" %}</a>
+<hr />
+<h2>{% trans "Reception notification" %}: {{ notification.payer_name|default:notification.identifier }}</h2>
+{% if form %}<form method="POST">{% csrf_token %}{% endif %}
+<table class="details">
+  <tr class="section"><th colspan="2">{% trans "Notification" %}</th></tr>
+  <tr><th>{% trans "Received" %}</th><td>{{ notification.received|date:"SHORT_DATETIME_FORMAT" }}</td></tr>
+  <tr><th>{% trans "Action" %}</th><td>{{ notification.action_text }} ({{ notification.action }})</td></tr>
+  <tr><th>{% trans "State" %}</th><td>{{ notification.state_text }}</td></tr>
+  {% if notification.direct_payment %}<tr><th>{% trans "Direct payment" %}</th><td>{% trans "The payer has no online bank and asked the bank to pay the bills automatically. We do not offer direct payment, so this can only be dismissed. Contact the member: bills still come by email." %}</td></tr>{% endif %}
+  <tr><th>{% trans "Member" %}</th><td>{% if notification.membership %}<a href="{% url "membership_edit" notification.membership.id %}">#{{ notification.membership.id }} {{ notification.membership.name }}</a> &middot; <a href="{% url "invoicing_details_edit" notification.membership.id %}">{% trans "Invoicing details" %}</a>{% else %}{% trans "no such member found" %}{% endif %}</td></tr>
+
+  <tr class="section"><th colspan="2">{% trans "Given by the payer in the online bank" %}</th></tr>
+  <tr><th>{% trans "Name of the payer" %}</th><td>{{ notification.payer_name|default:"–" }}</td></tr>
+  <tr><th>{% trans "Identifier given by the payer" %}</th><td>{{ notification.identifier|default:"–" }}</td></tr>
+  <tr><th>{% trans "E-invoice address" %}</th><td>{{ notification.einvoice_address|default:"–" }}</td></tr>
+  <tr><th>{% trans "Bank of the payer" %}</th><td>{{ notification.einvoice_operator|default:"–" }}</td></tr>
+  {% for label, value in notification.message_details %}<tr><th>{{ label }}</th><td>{{ value }}</td></tr>
+  {% endfor %}
+  <tr class="section"><th colspan="2">{% trans "Handling" %}</th></tr>
+  {% if form %}{% if notification.can_be_approved %}<tr><td colspan="2" class="note">{% trans "Approve only when you know who ordered and why, for example a parent paying for a child. The member is told by email when e-invoicing starts." %}</td></tr>{% endif %}
+  {% for field in form %}<tr><th>{{ field.label_tag }}</th><td>{{ field.errors }}{{ field }}{% if field.help_text %}<span class="help">{{ field.help_text }}</span>{% endif %}</td></tr>
+  {% endfor %}{% if perms.membership.manage_bills %}<tr><th></th><td><input type="submit" value="{% trans "Save changes" %}" /></td></tr>{% endif %}
+  {% else %}<tr><th>{% trans "Comment" %}</th><td>{{ notification.comment|default:"–" }}</td></tr>
+  <tr><th>{% trans "Remove after" %}</th><td>{% if notification.has_payer_details %}{% trans "kept while the agreement is in use" %}{% else %}{% trans "agreement ended, payer's details removed" %}{% endif %}</td></tr>{% endif %}
+</table>
+{% if form %}</form>{% endif %}
+<hr />
+
+{% if logentries %}
+<h2>{% trans "Event log" %}</h2>
+<table class="event_log">
+  <tr class="header_row">
+    <td>{% trans "Time"|capfirst %}</td>
+    <td>{% trans "Actions"|capfirst %}</td>
+    <td>{% trans "Modifer"|capfirst %}</td>
+    <td>
+      <div class="loginner table">
+        <div class="header_row header_tr">
+          <div class="key td">{% trans "Record"|capfirst %}</div>
+          <div class="old td">{% trans "Old"|capfirst %}</div>
+          <div class="new td">{% trans "New"|capfirst %}</div>
+        </div>
+      </div>
+    </td>
+  </tr>
+{% for logentry in logentries %}
+  <tr>
+    <td>{{ logentry.action_time|date:"j.n.Y H:i" }}</td>
+    <td>{{ logentry.action_flag_str}}</td>
+    <td>{{ logentry.user }}</td>
+    <td>
+      <div class="loginner table">{% for key, old, new in logentry.change_list %}
+        <div class="tr">
+          <div class="key td">{% trans key|capfirst %}</div>
+          <div class="old td">{% if old %}{{ old }}{% else %}-{% endif %}</div>
+          <div class="new td">{% if new %}{{ new }}{% else %}-{% endif %}</div>
+        </div>
+      {% endfor %}</div>
+    </td>
+  </tr>
+{% endfor %}
+</table>
+{% endif %}
+{% endblock %}

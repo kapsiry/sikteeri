@@ -221,20 +221,24 @@ class InvoicingDetailsForm(forms.ModelForm):
 
     class Meta:
         model = InvoicingDetails
-        exclude = ('membership',)
+        exclude = ('membership', 'einvoice_offer_sent')
 
     # A person's e-invoice address is a bank account number that only the
     # member's own bank may give us, in the order the member makes there.
     # An administrator can end or pause the e-invoice, never start or
     # redirect it.
     PERSON_LOCKED = ('einvoice_address', 'einvoice_operator')
+    # A pause is set when an e-invoice fails and ends by itself: for an
+    # organization when its e-invoice address is corrected here, for a
+    # person when the member orders again in the bank. Never typed.
+    PAUSE_FIELDS = ('einvoice_paused_on', 'einvoice_paused_reason')
     # When e-invoicing started and ended: kept by the system, not typed
     VALIDITY_FIELDS = ('active_since', 'cancelled_on')
 
     def __init__(self, *args, **kwargs):
         super(InvoicingDetailsForm, self).__init__(*args, **kwargs)
         self.is_person = self.instance.membership.organization_id is None
-        for name in self.VALIDITY_FIELDS:
+        for name in self.PAUSE_FIELDS + self.VALIDITY_FIELDS:
             self.fields[name].disabled = True
         # The usual payment term is shown where another one would be typed
         term = self.fields['payment_term_days']
@@ -267,8 +271,89 @@ class InvoicingDetailsForm(forms.ModelForm):
                 cleaned_data['einvoice_address'] = ''
                 cleaned_data['einvoice_operator'] = ''
                 cleaned_data['einvoice_only'] = False
+                cleaned_data['email_copy'] = False
                 if not cleaned_data.get('cancelled_on'):
                     cleaned_data['cancelled_on'] = datetime.now().date()
+        elif self.instance.einvoice_paused_on and any(
+                (cleaned_data.get(name) or '') != (self.initial.get(name) or '')
+                for name in ('einvoice_address', 'einvoice_operator')):
+            # The address of an organization was corrected: e-invoices are
+            # tried again
+            cleaned_data['einvoice_paused_on'] = None
+            cleaned_data['einvoice_paused_reason'] = ''
+        return cleaned_data
+
+
+def finnish_date(day):
+    """1.2.2027: the way dates are typed here"""
+    return '%d.%d.%d' % (day.day, day.month, day.year) if day else ''
+
+
+class EinvoiceNotificationForm(forms.Form):
+    """When a reception notification is removed, and the decision on one
+    that waits for a person."""
+    remove_after = forms.DateField(label=_('Remove after'), input_formats=['%d.%m.%Y'],
+                                   widget=forms.TextInput(attrs={'size': 10}),
+                                   help_text=_('The notification and the details of the payer are removed after '
+                                               'this day if e-invoicing has not started from it. Move the day '
+                                               'later when the matter is still being looked into.'),
+                                   error_messages={'invalid': _('Give the date as day.month.year, '
+                                                                'for example 1.2.2027.')})
+    member = forms.IntegerField(label=_('Member number'), required=False, min_value=1,
+                                widget=forms.TextInput(attrs={'size': 10}),
+                                help_text=_('Found by the identifier the payer gave. Change it only when you '
+                                            'are sure the payer meant another member, for example when the '
+                                            'identifier has a typing error. The e-invoices of the payer go '
+                                            'to this member.'))
+    decision = forms.ChoiceField(label=_('Decision'), required=False)
+    comment = forms.CharField(label=_('Comment'), max_length=255, required=False,
+                              widget=forms.TextInput(attrs={'size': 60}),
+                              help_text=_('When approving: who ordered the e-invoice and why it is accepted.'))
+
+    def __init__(self, *args, **kwargs):
+        notification = kwargs.pop('notification')
+        kwargs.setdefault('initial', {'remove_after': finnish_date(notification.remove_after),
+                                      'comment': notification.comment, 'member': notification.membership_id})
+        super(EinvoiceNotificationForm, self).__init__(*args, **kwargs)
+        self.notification = notification
+        self.membership = notification.membership
+        if notification.is_open():
+            choices = [('', _('Waits'))]
+            if notification.can_be_approved():
+                choices.append(('approve', _('Approve: start e-invoicing for the member')))
+            choices.append(('dismiss', _('Dismiss: nothing changes for the member')))
+            self.fields['decision'].choices = choices
+        else:
+            del self.fields['decision']
+            del self.fields['comment']
+            del self.fields['member']
+
+    def clean_member(self):
+        """The member the notification is for: an approved or pre-approved
+        person, as when the notification came. Kept in self.membership."""
+        from membership.billing import maventa  # here to prevent import loop
+        number = self.cleaned_data.get('member')
+        if number is None:
+            self.membership = None
+            return None
+        if number == self.notification.membership_id:
+            # Not changed: a notification can be dismissed or kept longer
+            # also after its member has stopped being an approved member
+            self.membership = self.notification.membership
+            return number
+        self.membership = maventa.einvoice_person_member(number)
+        if self.membership is None:
+            raise forms.ValidationError(_('No approved or pre-approved person member has this number.'))
+        return number
+
+    def clean(self):
+        cleaned_data = super(EinvoiceNotificationForm, self).clean()
+        if cleaned_data.get('decision') == 'approve' and 'member' in self.fields and self.membership is None:
+            self.add_error('member', _('Give the member the e-invoices are for.'))
+        cleaned_data['comment'] = ' '.join((cleaned_data.get('comment') or '').split())
+        if cleaned_data.get('decision') == 'approve' and not cleaned_data['comment']:
+            self.add_error('comment', _('Write in the comment who ordered the e-invoice and why '
+                                        'it is accepted.'))
         return cleaned_data
 
 

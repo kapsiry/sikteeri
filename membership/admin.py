@@ -34,9 +34,10 @@ admin.site.register(Payment)
 
 
 class InvoicingDetailsAdmin(admin.ModelAdmin):
-    """For the rare cases the member pages do not cover."""
+    """For the rare cases the member pages do not cover, such as ending a
+    pause of e-invoicing by hand."""
     raw_id_fields = ['membership']
-    list_display = ['membership', 'channel', 'einvoice_address', 'einvoice_operator']
+    list_display = ['membership', 'channel', 'einvoice_address', 'einvoice_operator', 'einvoice_paused_on']
     list_filter = ['channel']
     search_fields = ['=membership__id', 'einvoice_address']
 

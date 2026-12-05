@@ -1,0 +1,11 @@
+{% load i18n %}
+<h2>{% trans "E-invoices" %}</h2>
+<div class="pagination tabs">
+  <span class="step-links">
+    {% for page in einvoice_pages %}
+    {% if page.current %}<strong>{{ page.title }}{% if page.count %} ({{ page.count }}){% endif %}</strong>{% else %}<a href="{% url page.name %}">{{ page.title }}{% if page.count %} ({{ page.count }}){% endif %}</a>{% endif %}
+    {% endfor %}
+  </span>
+</div>
+{% if not enabled %}<p class="error">{% trans "Sending through the e-invoice operator is switched off: all bills go by email." %}</p>{% endif %}
+{% if trial_members %}<p class="error">{% blocktrans %}Trial: an e-invoice order is taken into use automatically only for members {{ trial_members }}. Orders of other members wait here for a person.{% endblocktrans %}</p>{% endif %}

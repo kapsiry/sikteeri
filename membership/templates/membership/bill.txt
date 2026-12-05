@@ -1,4 +1,6 @@
-Hei!
+{% if preface %}{{ preface }}
+
+{% endif %}Hei!
 
 Tämä on Kapsi Internet-käyttäjät ry:n jäsenmaksulasku. Jos laskussa on
 virheitä tai muuta kysyttävää, voit ottaa yhteyttä vastaamalla tähän
@@ -31,7 +33,13 @@ Virtuaaliviivakoodi: {{ barcode }}
 
 Viitenumeroa on ehdottomasti käytettävä maksaessa jotta maksu
 kohdistuisi oikein!
-
+{% if einvoice_info %}
+{{ einvoice_info.title }}
+----------------------------------------------------------------------
+{{ einvoice_info.wrapped }}
+{% if einvoice_info.wrapped_note %}
+{{ einvoice_info.wrapped_note }}
+{% endif %}{% endif %}
 Laskuttaja
 ----------------------------------------------------------------------
 Kapsi Internet-käyttäjät ry
