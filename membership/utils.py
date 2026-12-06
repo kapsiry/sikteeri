@@ -328,9 +328,12 @@ def group_reference(string):
 
 
 def get_client_ip(request):
+    from django.conf import settings
+    from sikteeri.iptools import IpRangeList
+    ip = request.META.get('REMOTE_ADDR')
     x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
-    if x_forwarded_for:
-        ip = x_forwarded_for.split(',')[0]
-    else:
-        ip = request.META.get('REMOTE_ADDR')
+    # Only trust X-Forwarded-For when the request comes from a configured proxy
+    trusted_proxies = getattr(settings, 'TRUSTED_PROXIES', None) or []
+    if x_forwarded_for and ip and ip in IpRangeList(*trusted_proxies):
+        ip = x_forwarded_for.split(',')[-1].strip()
     return ip

@@ -79,6 +79,9 @@ ENTRIES_PER_PAGE= int(config.get('ENTRIES_PER_PAGE', 30))
 # Hosts allowed to fetch statistics etc. without authentication
 TRUSTED_HOSTS = config.get('TRUSTED_HOSTS', [])
 
+# Reverse proxies whose X-Forwarded-For header is trusted
+TRUSTED_PROXIES = config.get('TRUSTED_PROXIES', [])
+
 # Helper function
 def get_required(key):
     value = config.get(key)
