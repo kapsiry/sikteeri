@@ -8,6 +8,11 @@
 </p>
 <form method="POST">{% csrf_token %}
 {{ form.as_p }}
+{% if reminder_date %}
+<p>
+  {% blocktrans with date=reminder_date|date:"j.n.Y" %}If the dissociation waits for the end of the paid period, the member is reminded of it by email on {{ date }}.{% endblocktrans %}
+</p>
+{% endif %}
 {% if not paid_period_end %}
 <p>
   {% if has_unpaid_bills %}

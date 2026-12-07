@@ -787,7 +787,7 @@ def membership_edit(request, id, template_name='membership/membership_edit.html'
         class Meta:
             model = Membership
             exclude = ('person', 'billing_contact', 'tech_contact', 'organization',
-                       'dissociation_pending_until')
+                       'dissociation_pending_until', 'dissociation_reminder_sent')
 
         def clean_status(self):
             return membership.status
@@ -946,6 +946,8 @@ def membership_request_dissociation(request, id, template_name='membership/membe
 
     return render(request, template_name, {'form': form, 'membership': membership,
                                            'paid_period_end': paid_period_end,
+                                           'reminder_date': Membership.dissociation_reminder_date(
+                                               datetime.now(), paid_period_end),
                                            'has_unpaid_bills': membership.has_unpaid_bills()})
 
 

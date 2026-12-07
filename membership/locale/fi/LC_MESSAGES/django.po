@@ -1158,6 +1158,23 @@ msgstr "Vastaanottajan sähköpostiosoite"
 msgid "Dissociation pending until"
 msgstr "Eron voi käsitellä vasta"
 
+msgid "Reminder of the dissociation sent"
+msgstr "Muistutus erosta lähetetty"
+
+msgid "Reminded of it by email on"
+msgstr "Muistutettu siitä sähköpostilla"
+
+msgid "Is reminded of it by email on"
+msgstr "Muistutetaan siitä sähköpostilla"
+
+#, python-format
+msgid ""
+"If the dissociation waits for the end of the paid period, the member is "
+"reminded of it by email on %(date)s."
+msgstr ""
+"Jos ero ajastetaan maksetun kauden loppuun, jäsenelle lähetetään siitä "
+"muistutus sähköpostilla %(date)s."
+
 msgid "Right away"
 msgstr "Heti"
 
@@ -1184,3 +1201,9 @@ msgid ""
 msgstr ""
 "Eroa ei voi ajastaa maksetun kauden loppuun, koska jäsenellä ei ole "
 "voimassa olevaa laskutuskautta."
+
+msgid "MySQL database"
+msgstr "MySQL-tietokanta"
+
+msgid "PostgreSQL database"
+msgstr "PostgreSQL-tietokanta"
