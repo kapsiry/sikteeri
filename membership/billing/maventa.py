@@ -22,6 +22,7 @@ from django.db.models import Q
 from django.template.loader import render_to_string
 
 from membership.billing import finvoice
+from membership.billing.pdf import recipient_address_overflow
 from membership.billing.pdf_utils import create_reminder_pdf
 from membership.email_utils import billing_message
 
@@ -245,8 +246,11 @@ def _upload(delivery, client):
     if delivery.route == models.DELIVERY_PRINT:
         # No cover sheet is added, so the address has to be where the window
         # of the operator's envelope is
-        if settings.PDF_PRINT_LAYOUT != 'ipost':
-            raise MaventaError('PDF_PRINT_LAYOUT must be "ipost" for letters sent through the operator')
+        if settings.PDF_PRINT_LAYOUT != 'ipost-jys':
+            raise MaventaError('PDF_PRINT_LAYOUT must be "ipost-jys" for letters sent through the operator')
+        skipped = _address_too_long(membership)
+        if skipped:
+            raise MaventaError(skipped)
         xml = finvoice.bill_to_finvoice(bill, finvoice.PRINT)
         buffer = BytesIO()
         create_reminder_pdf([bill.billingcycle], buffer, payments=models.Payment)
@@ -298,6 +302,18 @@ def _upload(delivery, client):
     if delivery.sent is None:
         delivery.sent = datetime.now()
     _apply_status(delivery, invoice, client)
+
+
+def _address_too_long(membership):
+    """The reason why a letter is not sent to the member, when the address
+    has more lines than fit in the window of the envelope. The codes of the
+    delivery company are printed right under the recipient's box, and the
+    address may not be made smaller to fit."""
+    overflow = recipient_address_overflow(membership)
+    if overflow is None:
+        return ''
+    return ('Not sent: the address is too long for the window of the envelope (%d lines, room for %d)'
+            % (len(overflow[0]), overflow[1]))
 
 
 def _try_upload(delivery, client):
@@ -355,7 +371,12 @@ def paper_reminders_due(memberid=None):
 def send_paper_reminders(client=None, memberid=None, dry_run=False):
     """Sends the paper reminders that are due as letters, one per billing
     cycle, and records each as a paper bill the way marking them sent by
-    hand does. Returns a list of (billing cycle, delivery or None)."""
+    hand does. Returns a list of (billing cycle, delivery or None).
+
+    A reminder whose address does not fit in the window of the envelope is
+    recorded in the same way but no letter is sent, now or later: the
+    member comes to the list of unpaid paper reminders like the others, and
+    the delivery tells why there was no letter."""
     models = _models()
     client = client or MaventaClient()
     results = []
@@ -368,7 +389,14 @@ def send_paper_reminders(client=None, memberid=None, dry_run=False):
             bill.reminder_count = cycle.bill_set.count()
             bill.save()
             delivery = models.BillDelivery.objects.create(bill=bill, route=models.DELIVERY_PRINT)
-        _try_upload(delivery, client)
+        skipped = _address_too_long(cycle.membership)
+        if skipped:
+            delivery.status = models.DELIVERY_FAILED
+            delivery.message = skipped
+            delivery.save()
+            logger.warning('Bill %d not sent as a letter: %s' % (bill.id, skipped))
+        else:
+            _try_upload(delivery, client)
         results.append((cycle, delivery))
     return results
 
@@ -390,6 +418,9 @@ def retry_unsent(client=None):
             # Sent again by hand under a new identifier: trying this one
             # too would give the operator the same bill twice
             closed = 'Not sent: the bill was sent again later'
+        elif delivery.route == models.DELIVERY_PRINT:
+            # The address was made longer while the letter waited
+            closed = _address_too_long(bill.billingcycle.membership)
         if closed:
             delivery.status = models.DELIVERY_FAILED
             delivery.message = closed

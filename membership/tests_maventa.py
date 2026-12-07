@@ -28,6 +28,7 @@ from membership.models import (Bill, BillDelivery, BillingCycle, EinvoiceNotific
                                INVOICING_CHANNEL_EINVOICE, INVOICING_CHANNEL_EMAIL, NOTIFICATION_ENDED,
                                NOTIFICATION_APPROVED, NOTIFICATION_DISMISSED, NOTIFICATION_MATCHED,
                                NOTIFICATION_UNMATCHED, NOTIFICATION_WAITING)
+from django.urls import reverse
 from membership.test_utils import create_dummy_member
 
 API = 'https://maventa.test'
@@ -972,6 +973,41 @@ class SendingTest(TestCase):
         self.assertIn('address', results[bad_cycle].message)
         self.assertEqual(results[good_cycle].status, DELIVERY_PENDING)
 
+    def test_letter_with_too_long_address_is_skipped_and_still_listed(self):
+        """No letter, now or later, but the member is on the list of unpaid
+        paper reminders like one whose letter was sent"""
+        member, cycle = self.paper_reminder_member()
+        contact = member.primary_contact()
+        contact.first_name, contact.last_name = 'Maximilian-Alexander', 'von Wolkenstein-Trostburg'
+        contact.save()
+        set_address(member, street='c/o Asianajotoimisto Lehtonen & Kumpp.\nPohjoinen Makasiinikatu 11 B 27\nPL 12345')
+        sent_member, sent_cycle = self.paper_reminder_member()
+        with requests_mock.Mocker() as m:
+            mock_login(m)
+            upload = m.post(API + '/v1/invoices', status_code=201, json={'id': 'x', 'status': 'PENDING'})
+            results = dict(maventa.send_paper_reminders())
+            self.assertEqual(upload.call_count, 1)
+            self.assertEqual(results[sent_cycle].status, DELIVERY_PENDING)
+            self.assertEqual(results[cycle].status, DELIVERY_FAILED)
+            self.assertIn('too long', results[cycle].message)
+            self.assertIn('6 lines', results[cycle].message)
+            # Recorded as a paper reminder, so it is not tried at the next run
+            self.assertEqual(results[cycle].bill.type, BILL_PAPER)
+            self.assertEqual(maventa.send_paper_reminders(), [])
+            # Shortening the address afterwards sends nothing by itself
+            set_address(member, street='Pohjoinen Makasiinikatu 11 B 27')
+            maventa.retry_unsent()
+            self.assertEqual(upload.call_count, 1)
+        # Both come to the list when the reminder has been unpaid for two weeks
+        self.assertEqual(Membership.paper_reminder_sent_unpaid_after().count(), 0)
+        Bill.objects.filter(type=BILL_PAPER).update(due_date=datetime.now() - timedelta(days=15))
+        listed = set(Membership.paper_reminder_sent_unpaid_after())
+        self.assertEqual(listed, {member, sent_member})
+        self.client.login(username='admin', password='dhtn')
+        response = self.client.get(reverse('unpaid_paper_reminded_memberships'))
+        self.assertContains(response, member.name())
+        self.assertContains(response, sent_member.name())
+
     def test_letter_is_not_sent_with_another_print_layout(self):
         member, cycle = self.paper_reminder_member()
         with self.settings(PDF_PRINT_LAYOUT='postita'), requests_mock.Mocker() as m:
@@ -979,7 +1015,7 @@ class SendingTest(TestCase):
             upload = m.post(API + '/v1/invoices', status_code=201, json={'id': 'x', 'status': 'PENDING'})
             results = dict(maventa.send_paper_reminders())
         self.assertEqual(upload.call_count, 0)
-        self.assertIn('ipost', results[cycle].message)
+        self.assertIn('ipost-jys', results[cycle].message)
 
 
 @override_settings(**MAVENTA_SETTINGS)

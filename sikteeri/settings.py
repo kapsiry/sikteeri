@@ -97,9 +97,10 @@ REMINDER_SUBJECT = get_required('REMINDER_SUBJECT')
 BILLING_ACCOUNTING_MAP = get_required('BILLING_ACCOUNTING_MAP')
 
 # Where the addresses are on PDF bills and reminders, to match the window
-# envelope of the print service: 'ipost' (the iPost layout, used by Maventa's
-# printing service) or 'postita' (Postita.fi's letter template).
-PDF_PRINT_LAYOUT = config.get('PDF_PRINT_LAYOUT', 'ipost')
+# envelope of the print service: 'ipost-jys' (Posti's iPost layout with the
+# additions of Jakeluyhtiö Suomi, as Maventa's printing service requires) or
+# 'postita' (Postita.fi's letter template).
+PDF_PRINT_LAYOUT = config.get('PDF_PRINT_LAYOUT', 'ipost-jys')
 
 # Why a bill has no value added tax. Printed in the VAT breakdown of a bill
 # whose VAT is 0 %, and meant to be the same text as on e-invoices, where it

@@ -554,3 +554,40 @@ table.details input[type=checkbox] {
 table.details span.required {
     color: #c0392b;
 }
+
+/* An address with more lines than the window of a paper bill's envelope has room for */
+
+div.paper_address_warning {
+    background-color: #fdf4e3;
+    color: #5c3d00;
+    border: 1px solid #ecd9b0;
+    border-left: 4px solid #d98a00;
+    padding: 0.5em 0.8em;
+    margin: 0.6em 0;
+    max-width: 46em;
+}
+
+div.paper_address_warning p {
+    margin: 0.3em 0;
+}
+
+div.paper_address_warning p.address_lines {
+    font-family: Arial, "Liberation Sans", sans-serif;
+    margin-left: 1em;
+}
+
+div.paper_address_warning span.over {
+    color: #c0392b;
+    text-decoration: line-through;
+}
+
+/* In a list: one line under the row of the member */
+
+div.paper_address_warning.compact {
+    border: none;
+    border-left: 4px solid #d98a00;
+    padding: 0.1em 0.6em;
+    margin: 0.3em 0 0.1em 0;
+    max-width: none;
+    font-size: 0.9em;
+}

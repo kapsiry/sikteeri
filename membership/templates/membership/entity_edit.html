@@ -48,7 +48,10 @@
 {% endif %}
 {% endif %}
 
-<form method="POST">{% csrf_token %}
+{% if address_check_url %}
+<div id="paper_address_warning">{% include "membership/paper_address_warning.html" with warning=paper_address_warning %}</div>
+{% endif %}
+<form method="POST"{% if address_check_url %} id="contact_form" data-address-check="{{ address_check_url }}"{% endif %}>{% csrf_token %}
 <div id="entity_edit">
   {{ form.as_p }}
   <p>
@@ -58,6 +61,31 @@
 </div>
 </form>
 <hr />
+{% if address_check_url %}
+<script type="text/javascript">
+/* Asks the server how the address would be printed on a paper bill, a moment
+   after the typing stops. Saving does not depend on the answer. */
+(function () {
+  var form = document.getElementById("contact_form");
+  var box = document.getElementById("paper_address_warning");
+  var timer = null, latest = 0;
+  function check() {
+    var request = new XMLHttpRequest(), number = ++latest;
+    request.open("POST", form.getAttribute("data-address-check"));
+    request.onload = function () {
+      if (number === latest && request.status === 200) {
+        box.innerHTML = request.responseText;
+      }
+    };
+    request.send(new FormData(form));
+  }
+  form.addEventListener("input", function () {
+    clearTimeout(timer);
+    timer = setTimeout(check, 500);
+  });
+})();
+</script>
+{% endif %}
 
 {% if payment and perms.membership.manage_bills %}
 {% if not payment.billingcycle and payment.duplicate %}

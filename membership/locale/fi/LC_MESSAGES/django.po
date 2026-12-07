@@ -1991,3 +1991,25 @@ msgstr "Tarkista"
 
 msgid "%(help)s When empty, the usual payment term of %(days)s days is used."
 msgstr "%(help)s Tyhjänä käytetään tavallista maksuaikaa, joka on %(days)s päivää."
+
+msgid "Check the address"
+msgstr "Tarkista osoite"
+
+msgid "Does not fit"
+msgstr "Ei mahdu"
+
+#, python-format
+msgid "Address too long for a paper bill: %(lines)d lines, room for %(room)d"
+msgstr "Osoite on liian pitkä paperilaskuun: %(lines)d riviä, tilaa on %(room)d riville"
+
+#, python-format
+msgid ""
+"On a paper bill the address takes %(lines)d lines, and %(room)d fit in the "
+"window of the envelope. Shorten the address before a bill or a reminder is "
+"sent to it as a letter. If the address has both a street address and a PO "
+"box, leave the PO box out."
+msgstr ""
+"Paperilaskussa osoite vie %(lines)d riviä, ja kirjekuoren ikkunaan mahtuu "
+"%(room)d. Lyhennä osoite, ennen kuin siihen lähetetään lasku tai muistutus "
+"kirjeenä. Jos osoitteessa on sekä katuosoite että postilokero, jätä "
+"postilokero pois."

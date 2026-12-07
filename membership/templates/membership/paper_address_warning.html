@@ -1,0 +1,5 @@
+{% load i18n %}{% if warning %}<div class="paper_address_warning">
+  <strong>{% trans "Check the address" %}</strong>
+  <p>{{ warning.text }}</p>
+  <p class="address_lines">{% for line in warning.lines %}<span{% if forloop.counter > warning.room %} class="over" title="{% trans "Does not fit" %}"{% endif %}>{{ line }}</span><br />{% endfor %}</p>
+</div>{% endif %}

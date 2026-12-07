@@ -445,6 +445,28 @@ class Membership(models.Model):
             return billing_contact
         return self.primary_contact() or billing_contact
 
+    def paper_address_warning(self):
+        """For the staff: tells when the address is too long for the window
+        of the envelope of a paper bill or reminder. Such an address can
+        still be saved. None when all is well."""
+        from membership.billing import pdf
+        if self.status == STATUS_DELETED:
+            return None
+        overflow = pdf.recipient_address_overflow(self)
+        if overflow is None:
+            return None
+        lines, room = overflow
+        return {
+            'summary': _('Address too long for a paper bill: %(lines)d lines, room for %(room)d')
+            % {'lines': len(lines), 'room': room},
+            'text': _('On a paper bill the address takes %(lines)d lines, and %(room)d fit in the window of '
+                      'the envelope. Shorten the address before a bill or a reminder is sent to it as a letter. '
+                      'If the address has both a street address and a PO box, leave the PO box out.')
+            % {'lines': len(lines), 'room': room},
+            'lines': lines,
+            'room': room,
+        }
+
     def billing_email(self):
         '''Finds the best email address for billing'''
         contact_priority_list = [self.billing_contact, self.person,

@@ -70,10 +70,15 @@ _print_logo = None
 # postita: Postita.fi letter template. Safe area 110 x 85 mm. Sender in the
 #   box 20-85 mm from the left and 10-30 mm from the top, recipient in the box
 #   20-85 mm and 40-60 mm. The strip between them is for Posti's marking.
-# ipost: iPost layout design instructions 9.8.2021, used by Maventa. Reserved
-#   area 110 x 100 mm. Sender in the box 21-80 mm and 20-45 mm, recipient in
-#   the box 21-93 mm and 55-85 mm. The top 17 mm of the page is empty, so the
-#   logo is outside the window, on the right.
+# ipost-jys: Posti's iPost layout design instructions 9.8.2021 together with
+#   the additions of Jakeluyhtiö Suomi (JYS), as Maventa's print service
+#   requires them: the letter is carried by either company, and the sender
+#   can't choose which. Reserved area 110 x 100 mm. Sender in the box 21-80 mm
+#   and 20-45 mm, recipient in the box 21-93 mm and 54-74 mm. Under the
+#   recipient, 20-94 mm and 75-83 mm, JYS prints its codes: in Posti's own
+#   drawing the recipient's box reaches 85 mm, but that part can't be used.
+#   The top 17 mm of the page is empty, so the logo is outside the window, on
+#   the right.
 PRINT_LAYOUTS = {
     'postita': {
         'sender': (1.8, 1.45),
@@ -87,14 +92,16 @@ PRINT_LAYOUTS = {
         'keep_empty': [('Postin maksumerkintä', 20, 30, 85, 40)],
         'margins': (0, 0, 0, 0),
     },
-    'ipost': {
+    'ipost-jys': {
         'sender': (1.9, 2.4),
         'sender_width': 5.6,
-        'recipient': (1.9, 5.95),
+        # The first line's capital letters begin at 54 mm, and the fifth line
+        # stands on 73.6 mm
+        'recipient': (1.9, 5.67),
         'recipient_width': 7.1,
         'reserved': ('Varattu alue: vain osoitteet', 0, 0, 110, 100),
-        'boxes': [('Lähettäjä', 21, 20, 80, 45), ('Vastaanottaja', 21, 55, 93, 85)],
-        'keep_empty': [('', 80, 25, 95, 55)],
+        'boxes': [('Lähettäjä', 21, 20, 80, 45), ('Vastaanottaja', 21, 54, 93, 74)],
+        'keep_empty': [('', 80, 25, 95, 55), ('JYS:n koodit', 20, 75, 94, 83)],
         'margins': (17, 4, 3, 3),
         # Marks the print house adds itself, measured from the drawing of the
         # instructions of 8.2.2024: (label, left, top, right, bottom)
@@ -109,7 +116,16 @@ PRINT_LAYOUTS = {
 
 
 def get_print_layout():
-    return PRINT_LAYOUTS[getattr(settings, 'PDF_PRINT_LAYOUT', 'ipost')]
+    return PRINT_LAYOUTS[getattr(settings, 'PDF_PRINT_LAYOUT', 'ipost-jys')]
+
+
+# The recipient's address follows Posti's guide for machine-sorted mail
+# (Konelajiteltavien lähetysten opas 2024, page 7): every line in the same
+# size of 10-12 points with the same line spacing, and no bold, underlining
+# or italics. So an address with too many lines is not made smaller to fit.
+RECIPIENT_FONT = 'LiberationSans'
+RECIPIENT_FONT_SIZE = 10
+RECIPIENT_LINE_SPACING = 1.2
 
 
 # Spellings that mean a domestic address. The country is not written on
@@ -137,6 +153,83 @@ def recipient_name_lines(membership):
         if billing.organization_name and person_name(billing):
             lines.append(person_name(billing))
     return [line for line in lines if line]
+
+
+
+def text_width(text, size, bold=False, font=RECIPIENT_FONT):
+    """Width of the text in centimetres at the given size in points."""
+    return pdfmetrics.stringWidth(text, font + ('-Bold' if bold else ''), size) / cm
+
+
+def wrap_text(text, size, width, bold=False, font=RECIPIENT_FONT):
+    """Split the text to lines no wider than width centimetres. Breaks
+    between words; a word that alone is too wide is cut."""
+    lines, line = [], ''
+    for word in text.split():
+        while text_width(word, size, bold, font) > width:
+            if line:
+                lines.append(line)
+                line = ''
+            cut = len(word) - 1
+            while cut > 1 and text_width(word[:cut], size, bold, font) > width:
+                cut -= 1
+            lines.append(word[:cut])
+            word = word[cut:]
+        candidate = ('%s %s' % (line, word)).strip()
+        if line and text_width(candidate, size, bold, font) > width:
+            lines.append(line)
+            line = word
+        else:
+            line = candidate
+    if line:
+        lines.append(line)
+    return lines or ['']
+
+
+def recipient_address_data(membership):
+    """The parts of the address a bill of the member is sent to."""
+    contact = membership.billing_address_contact()
+    return {
+        'name': "\n".join(recipient_name_lines(membership)),
+        'address': contact.street_address,
+        'postal_code': contact.postal_code,
+        'postal_office': contact.post_office.upper(),
+        'country': ('' if contact.country.strip().lower() in DOMESTIC_COUNTRY_NAMES
+                    else contact.country.strip().upper()),
+    }
+
+
+def printed_address_lines(data, layout=None):
+    """The lines of the recipient's address as they are printed: a line too
+    wide for the window of the envelope is folded."""
+    layout = layout or get_print_layout()
+    address = data['name'].splitlines() + data['address'].splitlines() + [
+        "%(postal_code)s %(postal_office)s" % data, data['country']]
+    lines = []
+    for line in address:
+        if line.strip():
+            lines += wrap_text(line.strip(), RECIPIENT_FONT_SIZE, layout['recipient_width'])
+    return lines
+
+
+def recipient_address_room(layout=None):
+    """How many lines of address fit in the recipient's box of the layout."""
+    layout = layout or get_print_layout()
+    first_line, bottom = layout['recipient'][1], layout['boxes'][1][4] / 10.0
+    spacing = RECIPIENT_FONT_SIZE * RECIPIENT_LINE_SPACING / 72 * 2.54
+    return int((bottom - first_line) / spacing + 0.001) + 1
+
+
+def recipient_address_overflow(membership):
+    """None when the member's address fits in the window of the envelope.
+    Otherwise the printed lines and how many of them fit."""
+    if membership.billing_address_contact() is None:
+        return None
+    lines = printed_address_lines(recipient_address_data(membership))
+    room = recipient_address_room()
+    if len(lines) <= room:
+        return None
+    return lines, room
 
 # TODO: Unittests for pdf
 
@@ -333,32 +426,10 @@ class PDFTemplate(object):
         self.canvas.drawText(textobject)
 
     def text_width(self, text, size, bold=False):
-        """Width of the text in centimetres at the given size in points."""
-        return pdfmetrics.stringWidth(text, self.font + ('-Bold' if bold else ''), size) / cm
+        return text_width(text, size, bold, self.font)
 
     def wrap(self, text, size, width, bold=False):
-        """Split the text to lines no wider than width centimetres. Breaks
-        between words; a word that alone is too wide is cut."""
-        lines, line = [], ''
-        for word in text.split():
-            while self.text_width(word, size, bold) > width:
-                if line:
-                    lines.append(line)
-                    line = ''
-                cut = len(word) - 1
-                while cut > 1 and self.text_width(word[:cut], size, bold) > width:
-                    cut -= 1
-                lines.append(word[:cut])
-                word = word[cut:]
-            candidate = ('%s %s' % (line, word)).strip()
-            if line and self.text_width(candidate, size, bold) > width:
-                lines.append(line)
-                line = word
-            else:
-                line = candidate
-        if line:
-            lines.append(line)
-        return lines or ['']
+        return wrap_text(text, size, width, bold, self.font)
 
     # Helpers that take millimetres from the top left corner of the paper,
     # for the parts whose measurements come from a specification
@@ -514,11 +585,7 @@ class PDFTemplate(object):
     def createData(self, cycle, bill=None, payments=None):
         # TODO: use Django SHORT_DATE_FORMAT
         membercontact = cycle.membership.get_billing_contact()
-        # A billing contact without an address of its own uses the member's address
-        addresscontact = cycle.membership.billing_address_contact()
         amount_paid = 0
-
-        name = "\n".join(recipient_name_lines(cycle.membership))
 
         # Calculate vat; copied from models.Bill#render_as_text(self)
         vat = Decimal(cycle.get_vat_percentage()) / Decimal(100)
@@ -601,12 +668,6 @@ class PDFTemplate(object):
                               locale.format_string("%.2f", non_vat_amount),
                               locale.format_string("%.2f", vat * non_vat_amount)),
             'references': references,
-            'name': name,
-            'address': addresscontact.street_address,
-            'postal_code': addresscontact.postal_code,
-            'postal_office': addresscontact.post_office.upper(),
-            'country': ('' if addresscontact.country.strip().lower() in DOMESTIC_COUNTRY_NAMES
-                        else addresscontact.country.strip().upper()),
             'date': date.strftime("%d.%m.%Y"),
             'latest_payment_date': latest_payments.strftime('%d.%m.%Y'),
             'member_id': cycle.membership.id,
@@ -623,30 +684,23 @@ class PDFTemplate(object):
             'lineitems': lineitems,
             'reference_number': group_reference(cycle.reference_number)
         }
+        self.data.update(recipient_address_data(cycle.membership))
 
     def addTemplate(self):
         layout = get_print_layout()
 
         # Left: the sender and the recipient, in the boxes of the window envelope
         sender_x, sender_y = layout['sender']
-        self.drawText(sender_x, sender_y, "<b>Kapsi Internet-käyttäjät ry</b>\nKaitoväylä 14 B 9\n90570 OULU", size=7)
+        # No bold in the window of the envelope, in the sender's address either
+        self.drawText(sender_x, sender_y, "Kapsi Internet-käyttäjät ry\nKaitoväylä 14 B 9\n90570 OULU", size=7)
         self.drawHorizontalStroke(sender_x, sender_y + 0.78, layout['sender_width'], width=2)
 
-        # The size goes down when there are many lines, so that they stay in the recipient's box
-        address = self.data['name'].splitlines() + self.data['address'].splitlines() + [
-            "%(postal_code)s %(postal_office)s" % self.data, self.data['country']]
-        address = [line.strip() for line in address if line.strip()]
-        # A line too long for the window is folded, and the size goes down
-        # until the last line ends above the bottom of the recipient's box
-        room = (layout['boxes'][1][4] / 10.0 - layout['recipient'][1]) * cm
-        for size in (10, 9.5, 9, 8.5, 8, 7.5, 7, 6.5, 6):
-            lines = []
-            for number, line in enumerate(address):
-                lines += [("<b>%s</b>" if number == 0 else "%s") % part
-                          for part in self.wrap(line, size, layout['recipient_width'], bold=(number == 0))]
-            if (1.2 * (len(lines) - 1) + 0.22) * size <= room:
-                break
-        self.drawText(layout['recipient'][0], layout['recipient'][1], "\n".join(lines), size=size)
+        # Every line alike, as Posti's sorting machines want them. An address
+        # of too many lines runs out of the recipient's box: it is not sent
+        # as a letter before it is shortened (see recipient_address_overflow).
+        self.drawText(layout['recipient'][0], layout['recipient'][1],
+                      "\n".join(printed_address_lines(self.data, layout)),
+                      font=RECIPIENT_FONT, size=RECIPIENT_FONT_SIZE)
 
         # Right: the name of the document, the logo and the details of the bill
         left, right = 11.2, 18.8

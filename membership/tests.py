@@ -1699,7 +1699,7 @@ class InvoicingDetailsTest(TestCase):
         c.save()
         self.client.login(username='admin', password='dhtn')
         url = reverse('bill_preview_pdf', args=[m.id])
-        self.assertEqual(settings.PDF_PRINT_LAYOUT, 'ipost')
+        self.assertEqual(settings.PDF_PRINT_LAYOUT, 'ipost-jys')
         for layout in pdf.PRINT_LAYOUTS:
             with self.settings(PDF_PRINT_LAYOUT=layout):
                 self.assertTrue(self.client.get(url).content.startswith(b'%PDF'), layout)
@@ -1742,6 +1742,97 @@ class InvoicingDetailsTest(TestCase):
         abroad.country = 'Sverige'
         abroad.save()
         self.assertEqual(data(Membership.objects.get(pk=self.m.pk))['country'], 'SVERIGE')
+
+    def long_address_member(self):
+        """A new application whose address takes six lines on paper"""
+        m = create_dummy_member('N')
+        c = m.person
+        c.first_name, c.last_name = 'Maximilian-Alexander', 'von Wolkenstein-Trostburg'
+        c.street_address = 'c/o Asianajotoimisto Lehtonen & Kumpp.\nPohjoinen Makasiinikatu 11 B 27\nPL 12345'
+        c.postal_code, c.post_office, c.country = '00130', 'Helsinki', 'Suomi'
+        c.save()
+        return Membership.objects.get(pk=m.pk)
+
+    def contact_form_data(self, contact):
+        return {name: '' if value is None else value for name, value in model_to_dict(contact).items()}
+
+    def test_recipient_address_is_alike_on_every_line(self):
+        """Posti's sorting machines: one size on every line, no bold, and an
+        address of many lines is not made smaller"""
+        from membership.billing import pdf
+        m = self.long_address_member()
+        cycle = BillingCycle(membership=m, start=datetime.now())
+        cycle.save()
+        p = pdf.PDFInvoice(BytesIO())
+        p.createData(cycle=cycle)
+        with mock.patch.object(pdf.PDFTemplate, 'drawText') as draw:
+            p.addTemplate()
+        address = [call for call in draw.call_args_list if '00130 HELSINKI' in call.args[2]]
+        self.assertEqual(len(address), 1)
+        x, y, text = address[0].args
+        self.assertEqual(address[0].kwargs['size'], 10)
+        self.assertNotIn('<b>', text)
+        self.assertEqual(len(text.splitlines()), 6)
+        self.assertEqual((x, y), pdf.get_print_layout()['recipient'])
+        # Nor is the sender's address in the same window bold
+        sender = [call for call in draw.call_args_list if '90570 OULU' in call.args[2]]
+        self.assertEqual(len(sender), 1)
+        self.assertNotIn('<b>', sender[0].args[2])
+
+    def test_recipient_address_room(self):
+        """Five lines fit between the top of the recipient's box and the
+        codes that the delivery company prints under it"""
+        from membership.billing import pdf
+        self.assertEqual(pdf.recipient_address_room(pdf.PRINT_LAYOUTS['ipost-jys']), 5)
+        self.assertEqual(pdf.recipient_address_room(pdf.PRINT_LAYOUTS['postita']), 4)
+        short = create_dummy_member('N')
+        self.assertIsNone(pdf.recipient_address_overflow(short))
+        self.assertIsNone(short.paper_address_warning())
+        lines, room = pdf.recipient_address_overflow(self.long_address_member())
+        self.assertEqual(lines, ['Maximilian-Alexander von', 'Wolkenstein-Trostburg',
+                                 'c/o Asianajotoimisto Lehtonen & Kumpp.', 'Pohjoinen Makasiinikatu 11 B 27',
+                                 'PL 12345', '00130 HELSINKI'])
+        self.assertEqual(room, 5)
+
+    def test_too_long_address_warns_the_staff_and_is_saved(self):
+        marker = 'class="paper_address_warning"'
+        m = self.long_address_member()
+        short = create_dummy_member('N')
+        self.client.login(username='admin', password='dhtn')
+        # Applications that wait for pre-approval, and then for approval
+        in_list = 'class="paper_address_warning compact"'
+        self.assertContains(self.client.get(reverse('new_memberships')), in_list, count=1)
+        m.preapprove(self.user)
+        self.assertContains(self.client.get(reverse('preapproved_memberships')), in_list, count=1)
+        # The member's page and the page of the contact
+        self.assertContains(self.client.get(reverse('membership_edit', args=[m.id])), marker)
+        self.assertNotContains(self.client.get(reverse('membership_edit', args=[short.id])), marker)
+        url = reverse('contact_edit', args=[m.person.id])
+        response = self.client.get(url)
+        self.assertContains(response, marker)
+        self.assertContains(response, '<span class="over"', count=1)
+        self.assertNotContains(self.client.get(reverse('contact_edit', args=[short.person.id])), marker)
+        # The warning does not stop saving
+        data = self.contact_form_data(m.person)
+        data['phone'] = '0401234567'
+        self.assertRedirects(self.client.post(url, data), url)
+        saved = Contact.objects.get(pk=m.person.pk)
+        self.assertEqual(saved.phone, '0401234567')
+        self.assertEqual(len(saved.street_address.splitlines()), 3)
+
+    def test_address_is_checked_while_it_is_typed(self):
+        marker = 'class="paper_address_warning"'
+        m = self.long_address_member()
+        contact = m.person
+        self.client.login(username='admin', password='dhtn')
+        url = reverse('contact_address_check', args=[contact.id])
+        data = self.contact_form_data(contact)
+        self.assertContains(self.client.post(url, data), marker)
+        data['street_address'] = 'Pohjoinen Makasiinikatu 11 B 27'
+        self.assertNotContains(self.client.post(url, data), marker)
+        # Nothing was saved
+        self.assertEqual(len(Contact.objects.get(pk=contact.pk).street_address.splitlines()), 3)
+        self.assertEqual(self.client.get(url).status_code, 405)
 
     def test_text_bill_postal_line(self):
         m = create_dummy_member('N')
@@ -1935,7 +2026,7 @@ class StreetAddressTest(TestCase):
         Bill.objects.create(billingcycle=cycle)
         Payment.objects.create(billingcycle=cycle, amount=15, payment_day=datetime.now(),
                                transaction_id='long-texts-1')
-        for layout in ('ipost', 'postita'):
+        for layout in ('ipost-jys', 'postita'):
             with self.settings(PDF_PRINT_LAYOUT=layout):
                 output = BytesIO()
                 create_reminder_pdf([cycle], output, payments=Payment)
