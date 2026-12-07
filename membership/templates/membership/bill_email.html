@@ -1,0 +1,99 @@
+{% comment %}
+  The email bill and reminder as HTML. Kept plain on purpose, so that spam
+  filters have nothing to object to: no images, no scripts, no forms, no
+  outside resources, no hidden text, no links other than our own address,
+  and the same content as the text version.
+{% endcomment %}<!DOCTYPE html>
+<html lang="fi">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% if is_reminder %}Muistutus{% else %}Lasku{% endif %} {{ bill_id }}</title>
+</head>
+<body style="margin:0; padding:16px; background-color:#ffffff; color:#1a1a1a; font-family:Arial, Helvetica, sans-serif; font-size:15px; line-height:1.45;">
+<div style="max-width:600px; margin:0 auto;">
+
+{% if preface %}<p style="border:1px solid #1a1a1a; padding:10px 12px;">{{ preface|linebreaksbr }}</p>
+{% endif %}
+<p>Hei!</p>
+{% if is_reminder %}
+<p>Havaitsimme jäsenmaksuseurannassa puuttuvia maksusuorituksia. Tämä on muistutus jäsenmaksujen maksamisesta. <strong>Maksamaton jäsenmaksu johtaa palveluiden lukitsemiseen ja myöhemmin jäsenen erottamiseen yhdistyksestä.</strong></p>
+<p>Tarkistathan muistutuksessa olevat yhteystietosi ja ilmoita muuttuneet tiedot meille vastaamalla tähän viestiin. Ota meihin yhteyttä myös, jos</p>
+<ul style="margin-top:0;">
+<li>tämä muistutus on sinusta virheellinen</li>
+<li>haluat erota yhdistyksestä</li>
+<li>haluat sopia tai olet jo sopinut maksuaikataulusta</li>
+<li>sinulla on muuta kysyttävää jäsenasioista.</li>
+</ul>
+<p>Sisällytä viestiisi tämä muistutus. Olemme huomioineet {{ latest_recorded_payment|date:"SHORT_DATE_FORMAT" }} asti näkyvät maksusuoritukset.</p>
+{% else %}
+<p>Tämä on Kapsi Internet-käyttäjät ry:n jäsenmaksulasku. Jos laskussa on virheitä tai muuta kysyttävää, voit ottaa yhteyttä vastaamalla tähän viestiin.</p>
+{% endif %}
+
+<h1 style="font-size:20px; margin:24px 0 8px 0;">{% if is_reminder %}Muistutus{% else %}Lasku{% endif %}</h1>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;">
+<tr>
+<td valign="top" style="padding:0 12px 12px 0;">
+{{ member_name }}{% if billing_contact and billing_name and billing_name != member_name %}<br>{% if not is_organization %}c/o {% endif %}{{ billing_name }}{% endif %}<br>
+{{ street_address }}{% for line in street_address_more %}<br>{{ line }}{% endfor %}<br>
+{{ postal_line }}
+{% if is_reminder %}<br><br>Sähköposti: {{ email }}<br>Kotipaikka: {{ municipality }}{% endif %}
+</td>
+<td valign="top" style="padding:0 0 12px 0;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+<tr><td style="padding:0 12px 2px 0;">Päiväys</td><td align="right">{{ today|date:"SHORT_DATE_FORMAT" }}</td></tr>
+<tr><td style="padding:0 12px 2px 0;">Jäsennumero</td><td align="right">{{ member_id }}</td></tr>
+<tr><td style="padding:0 12px 2px 0;">Laskunnumero</td><td align="right">{{ bill_id }}</td></tr>
+<tr><td style="padding:0 12px 2px 0;">Eräpäivä</td><td align="right">{% if is_reminder %}<strong>HETI</strong>{% else %}{{ due_date|date:"SHORT_DATE_FORMAT" }}{% endif %}</td></tr>
+</table>
+</td>
+</tr>
+</table>
+
+<h2 style="font-size:16px; margin:16px 0 4px 0;">{% if is_reminder %}Muistutettavat jäsenmaksut{% else %}Laskun erittely{% endif %}</h2>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse; border-top:1px solid #1a1a1a;">
+<tr><td style="padding:6px 12px 2px 0;">Jäsenmaksu, {{ membership_type }}<br>{{ period }}</td><td align="right" valign="bottom" style="padding:6px 0 2px 0; white-space:nowrap;">{{ fee_amount|floatformat:2 }} euroa</td></tr>
+<tr><td style="padding:2px 12px 2px 0;">Arvonlisävero {{ vat_percentage|floatformat:0 }} %</td><td align="right" style="padding:2px 0; white-space:nowrap;">{{ fee_vat_amount|floatformat:2 }} euroa</td></tr>
+{% if is_reminder and amount_paid %}<tr><td style="padding:2px 12px 2px 0;">Aiemmat suoritukset</td><td align="right" style="padding:2px 0; white-space:nowrap;">{{ paid_amount|floatformat:2 }} euroa</td></tr>
+{% endif %}<tr><td style="padding:6px 12px 6px 0; border-top:1px solid #1a1a1a;"><strong>{% if is_reminder %}Maksettava yhteensä{% else %}Loppusumma yhteensä{% endif %}</strong></td><td align="right" style="padding:6px 0; border-top:1px solid #1a1a1a; white-space:nowrap;"><strong>{{ sum|floatformat:2 }} euroa</strong></td></tr>
+</table>
+
+<h2 style="font-size:16px; margin:16px 0 4px 0;">{% if is_reminder %}Maksutiedot{% else %}Maksaminen{% endif %}</h2>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse; border-top:1px solid #1a1a1a; width:100%;">
+<tr><td style="padding:6px 12px 2px 0; width:35%;">Tilinumero</td><td style="padding:6px 0 2px 0;">{{ iban_account_number }}</td></tr>
+<tr><td style="padding:2px 12px 2px 0;">BIC</td><td>{{ bic_code }}</td></tr>
+<tr><td style="padding:2px 12px 2px 0;">Summa</td><td>{{ sum|floatformat:2 }} euroa</td></tr>
+<tr><td style="padding:2px 12px 2px 0;">Viitenumero</td><td><strong>{{ reference_number }}</strong></td></tr>
+<tr><td style="padding:2px 12px 2px 0;">Eräpäivä</td><td>{% if is_reminder %}<strong>HETI</strong>{% else %}{{ due_date|date:"SHORT_DATE_FORMAT" }}{% endif %}</td></tr>
+</table>
+<p style="margin:8px 0 0 0;">Virtuaaliviivakoodi:<br><span style="font-family:'Courier New', Courier, monospace; font-size:13px; word-break:break-all;">{{ barcode }}</span></p>
+<p>Viitenumeroa on ehdottomasti käytettävä maksaessa, jotta maksu kohdistuu oikein.</p>
+{% if is_reminder %}<p><strong>Maksamaton jäsenmaksu johtaa palveluiden lukitsemiseen ja myöhemmin jäsenen erottamiseen yhdistyksestä.</strong></p>
+{% endif %}
+{% if einvoice_info %}
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse; margin:16px 0;">
+<tr><td style="border:1px solid #1a1a1a; padding:10px 12px;">
+<strong>{{ einvoice_info.title }}</strong><br>
+{{ einvoice_info.text }}
+{% if einvoice_info.note and not is_reminder %}<br><br>{{ einvoice_info.note }}{% endif %}
+</td></tr>
+</table>
+{% endif %}
+
+<h2 style="font-size:16px; margin:16px 0 4px 0;">Laskuttaja</h2>
+<p style="margin:0; border-top:1px solid #1a1a1a; padding-top:6px;">
+Kapsi Internet-käyttäjät ry<br>
+Kaitoväylä 14 B 9<br>
+90570 OULU<br>
+Sähköposti: {{ billing_from }}<br>
+Yhdistysrekisterinumero: {{ organization_reg_id }}<br>
+Y-tunnus: {{ business_id }}
+</p>
+{% if not is_reminder %}
+<p>Huomautukset laskusta on tehtävä kirjallisesti kahdeksan (8) päivän kuluessa laskun päivämäärästä. Maksun suorittamatta jättäminen eräpäivään mennessä johtaa jäsenpalveluiden lukitsemiseen ja lopulta erottamiseen yhdistyksestä.</p>
+{% endif %}
+<p style="color:#444444;">Kapsin laskutus</p>
+
+</div>
+</body>
+</html>

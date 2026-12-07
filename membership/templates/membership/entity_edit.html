@@ -5,7 +5,8 @@
 
 {% block content %}
 {% if memberid != None and not bill and not payment %}
-<a href="{% url "membership_edit" memberid %}">{% trans "Back to member overview" %}</a>
+<a href="{% url "membership_edit" memberid %}">{% trans "Back to member overview" %}</a>{% if bill_preview_member %}<br />
+<a href="{% url "bill_preview_pdf" bill_preview_member.id %}" target="_blank">{% trans "Open an example bill (PDF)" %}</a>{% endif %}
 <hr />
 {% endif %}
 {% if cycle %}
@@ -16,13 +17,7 @@
     <li><a href="{% url "bill_edit" bill.id %}"
       >{% if bill.is_reminder %}{% trans "Reminder" %} {{bill.id}} ({{bill.reminder_count}}){% else %}{% trans "Bill" %} {{bill.id}}{% endif %}</a>
       
-     {% if bill.type == 'E' %}
-                @
-     {% elif bill.type == 'S' %}
-                &#x1f4f1;
-     {% elif bill.type == 'P' %}
-                &#x2709;
-     {% endif %}
+     <span title="{{ bill.get_type_display }}">{% if bill.type == 'E' %}@{% elif bill.type == 'S' %}&#x1f4f1;{% elif bill.type == 'P' %}&#x2709;{% elif bill.type == 'I' %}&#x1f3e6;{% endif %}</span>
      {% trans "sent" %} {{ bill.created|naturalday }},
      {% trans "due on" %} {{ bill.due_date|naturalday }}
      ({% if cycle.is_paid %}{% trans "paid" %}{% else %}{% trans "not paid" %}{% endif %})
@@ -53,7 +48,10 @@
 {% endif %}
 {% endif %}
 
-<form method="POST">{% csrf_token %}
+{% if address_check_url %}
+<div id="paper_address_warning">{% include "membership/paper_address_warning.html" with warning=paper_address_warning %}</div>
+{% endif %}
+<form method="POST"{% if address_check_url %} id="contact_form" data-address-check="{{ address_check_url }}"{% endif %}>{% csrf_token %}
 <div id="entity_edit">
   {{ form.as_p }}
   <p>
@@ -63,6 +61,31 @@
 </div>
 </form>
 <hr />
+{% if address_check_url %}
+<script type="text/javascript">
+/* Asks the server how the address would be printed on a paper bill, a moment
+   after the typing stops. Saving does not depend on the answer. */
+(function () {
+  var form = document.getElementById("contact_form");
+  var box = document.getElementById("paper_address_warning");
+  var timer = null, latest = 0;
+  function check() {
+    var request = new XMLHttpRequest(), number = ++latest;
+    request.open("POST", form.getAttribute("data-address-check"));
+    request.onload = function () {
+      if (number === latest && request.status === 200) {
+        box.innerHTML = request.responseText;
+      }
+    };
+    request.send(new FormData(form));
+  }
+  form.addEventListener("input", function () {
+    clearTimeout(timer);
+    timer = setTimeout(check, 500);
+  });
+})();
+</script>
+{% endif %}
 
 {% if payment and perms.membership.manage_bills %}
 {% if not payment.billingcycle and payment.duplicate %}

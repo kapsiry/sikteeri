@@ -12,7 +12,8 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import translation
 
-from membership.models import BillingCycle, Bill, Payment, Membership
+from membership.models import (BillingCycle, Bill, Payment, Membership, BillingEmailNotFound,
+                               STATUS_DIS_REQUESTED)
 
 logger = logging.getLogger("membership.makebills")
 
@@ -51,7 +52,7 @@ def create_billingcycle(membership):
             billing_cycle.save()
             bill = Bill(billingcycle=billing_cycle)
             bill.save()
-        bill.send_as_email()
+        bill.send()
         return billing_cycle
     except Exception as exc:
         logger.critical("%s" % traceback.format_exc())
@@ -85,8 +86,34 @@ def send_reminder(membership):
     bill = Bill(billingcycle=billing_cycle)
     bill.reminder_count = billing_cycle.bill_set.count()
     bill.save()
-    bill.send_as_email()
+    bill.send()
     return bill
+
+
+def send_dissociation_reminders():
+    """Reminds the members whose dissociation was requested long ago and
+    waits for the end of the paid period, which is now near. Returns the
+    members reminded. One failing message does not stop the others."""
+    reminded = []
+    waiting = Membership.objects.filter(status=STATUS_DIS_REQUESTED, id__gt=0,
+                                        dissociation_pending_until__gt=datetime.now(),
+                                        dissociation_reminder_sent__isnull=True)
+    for member in waiting:
+        if not member.dissociation_reminder_due():
+            continue
+        try:
+            member.send_dissociation_reminder()
+        except BillingEmailNotFound:
+            logger.error("No address to remind %s of the dissociation." % repr(member))
+            continue
+        except Exception:
+            logger.critical("%s" % traceback.format_exc())
+            logger.critical("%s not reminded of the dissociation; tried again on the next run." % repr(member))
+            continue
+        logger.info("Reminded %s of the dissociation on %s." % (
+            repr(member), member.dissociation_pending_until.strftime("%Y-%m-%d")))
+        reminded.append(member)
+    return reminded
 
 
 def makebills():
@@ -116,6 +143,7 @@ def makebills():
                 if can_send_reminder(last_due_date, latest_recorded_payment):
                     reminder = send_reminder(member)
                     logger.info("Sent reminder %s to %s." % (repr(reminder), repr(member)))
+    send_dissociation_reminders()
     logger.info("Done running makebills.")
 
 

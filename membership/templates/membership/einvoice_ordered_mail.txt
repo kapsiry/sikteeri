@@ -1,0 +1,13 @@
+Hei {{ member_name }},
+
+Kapsin jäsenmaksullesi (jäsennumero {{ membership.id }}) on tilattu e-lasku verkkopankissa.
+Seuraavat jäsenmaksulaskut tulevat verkkopankkiisi eivätkä enää sähköpostiin.
+Maksumuistutukset lähetetään edelleen sähköpostilla.
+
+Jos et itse tilannut e-laskua, ota heti yhteyttä: {{ billing_email }}
+
+Voit lopettaa e-laskun milloin tahansa verkkopankissasi. Sen jälkeen laskut
+tulevat taas sähköpostiin.
+
+Terveisin
+Kapsi Internet-käyttäjät ry

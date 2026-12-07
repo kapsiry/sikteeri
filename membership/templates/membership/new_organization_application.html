@@ -2,39 +2,53 @@
 {% load i18n %}
 
 {% block content %}
-<h2>{% trans "Organization member's application form" %}</h2>
-<p>Osa 1/5.</p>
+<h2>{{ heading }}</h2>
+
 <p>
-  Voit missä tahansa vaiheessa palata taaksepäin selaimen back-näppäimellä ja
-  täyttää lomakkeen uudestaan. Lomake lähetetään vasta kun hyväksyt tiedot
-  vaiheessa <em>Tietojen tarkistus</em>.
+  {{ intro }}
+  {% blocktrans with register_url="https://www.kapsi.fi/asiakirjat/rekisteriseloste.html" info_url="https://www.kapsi.fi/liityjaseneksi.html" %}The association's website has the <a target="_blank" href="{{ register_url }}">privacy statement of the member register</a> and the <a target="_blank" href="{{ info_url }}">handling times of applications and other information</a>.{% endblocktrans %}
+  {% trans "Fields marked with * are required." %}
 </p>
 <p>
-  Hakemus koostuu seuraavista vaiheista. Olet nyt ensimmäisessä vaiheessa.
+  {% trans "You can check the details on the next page before the application is sent." %}
 </p>
-<ol>
-  <li><strong>Järjestön yleistiedot</strong></li>
-  <li>Laskutusyhteystieto</li>
-  <li>Tekninen yhteystieto</li>
-  <li>Liittymisvaiheessa lisättävien palvelujen valinta</li>
-  <li>Tietojen tarkistus</li>
-</ol>
+
 <form method="POST">{% csrf_token %}
 <div id="new_application">
-  {{ form.as_p }}
-<p>
-  <label for="submit_button"></label>
-  <input id="submit_button" type="submit" value="{% trans "Save and continue to next stage" %}" />
-</p>
+  {{ form.non_field_errors }}
+  {% for section in form.sections %}
+  <fieldset{% if section.wide %} class="wide"{% endif %}><legend>{{ section.title }}</legend>
+    {% if section.intro %}<p class="introduction">{{ section.intro }}</p>{% endif %}
+    {% if section.key == "login" %}
+    <p class="introduction">
+      {% trans "Every member automatically gets a shell user account, the e-mail address account@kapsi.fi and web space." %}
+    </p>
+    <p class="introduction">{% trans "The user name must be of this form:" %}</p>
+    <ul>
+      <li>{% trans "Allowed characters are the letters a-z and digits" %}</li>
+      <li>{% trans "The first character must be a letter" %}</li>
+      <li>{% trans "A full stop or a hyphen is not recommended" %}</li>
+    </ul>
+    {% endif %}
+    {% if section.key == "extra_info" %}
+    <p{% if form.extra_info.errors %} class="error"{% endif %}>
+      <span class="help">{{ form.extra_info.help_text }}</span>
+      {{ form.extra_info }}
+      {% for error in form.extra_info.errors %}
+      <span class="error newline">{{ error }}</span>
+      {% endfor %}
+    </p>
+    {% else %}
+    {% for field in section.fields %}
+    {% include "membership/form_field.html" %}
+    {% endfor %}
+    {% endif %}
+  </fieldset>
+  {% endfor %}
+  <p>
+    <label for="submit_button"></label>
+    <input id="submit_button" type="submit" value="{% trans "Continue to check the details" %}" />
+  </p>
 </div>
 </form>
-
-<script type="text/javascript">
-// Auto-populate SMS number
-$("#id_phone").focusout(function() {
-  if ($("#id_sms").val().length == 0) {
-    $("#id_sms").val($("#id_phone").val());
-  }
-});
-</script>
 {% endblock %}

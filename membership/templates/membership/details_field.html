@@ -1,0 +1,9 @@
+{% comment %}
+  One form field as a row of a details table: the label on the left, the
+  input with its errors and help text on the right. A field that can not be
+  edited is shown as plain text. Takes: field.
+{% endcomment %}
+<tr{% if field.errors %} class="error"{% endif %}>
+  <th>{% if field.field.disabled %}{{ field.label }}{% else %}<label for="{{ field.id_for_label }}">{{ field.label }}</label>{% endif %}</th>
+  <td>{{ field.errors }}{% if field.field.disabled %}{{ field.value|default:"–" }}{% else %}{{ field }}{% if field.field.required %} <span class="required">*</span>{% endif %}{% if field.help_text %}<span class="help">{{ field.help_text }}</span>{% endif %}{% endif %}</td>
+</tr>

@@ -1,0 +1,14 @@
+{% load i18n einvoice %}
+{% if paused %}
+<table class="wide paused">
+<tr><th>{% trans "Member" %}</th><th>{% trans "E-invoice address" %}</th><th>{% trans "E-invoicing paused on" %}</th><th>{% trans "Reason for the pause" %}</th></tr>
+{% for details in paused %}
+<tr>
+  <td><a href="{% url "invoicing_details_edit" details.membership.id %}">#{{ details.membership.id }} {{ details.membership.name }}</a></td>
+  <td>{{ details.einvoice_address|short_for_person:details.membership }} {{ details.einvoice_operator }}</td>
+  <td>{{ details.einvoice_paused_on|date:"SHORT_DATE_FORMAT" }}</td>
+  <td>{{ details.einvoice_paused_reason|short_for_person:details.membership }}</td>
+</tr>
+{% endfor %}
+</table>
+{% else %}<p>{% trans "None." %}</p>{% endif %}

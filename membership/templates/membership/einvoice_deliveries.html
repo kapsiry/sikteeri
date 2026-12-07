@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% load i18n einvoice %}
+
+{% block content %}
+{% include "membership/einvoice_pages.html" %}
+<h3>{% trans "Bills given to the e-invoice operator" %}</h3>
+{% if object_list %}
+{% include "membership/paginating_snippet.html" %}
+<table>
+<tr><th>{% trans "Bill" %}</th><th>{% trans "Member" %}</th><th>{% trans "Route" %}</th><th>{% trans "Created" %}</th><th>{% trans "Status" %}</th><th>{% trans "Destination" %}</th></tr>
+{% for delivery in object_list %}
+<tr>
+  <td><a href="{% url "bill_edit" delivery.bill_id %}">{{ delivery.bill_id }}</a></td>
+  <td><a href="{% url "membership_edit" delivery.bill.billingcycle.membership_id %}">#{{ delivery.bill.billingcycle.membership_id }}</a></td>
+  <td>{{ delivery.get_route_display }}</td>
+  <td>{{ delivery.created|date:"SHORT_DATE_FORMAT" }}</td>
+  <td>{{ delivery.get_status_display }}</td>
+  <td>{{ delivery.destination|short_for_person:delivery.bill.billingcycle.membership }}</td>
+</tr>
+{% endfor %}
+</table>
+{% include "membership/paginating_snippet.html" %}
+{% else %}<p>{% trans "None." %}</p>{% endif %}
+{% endblock %}

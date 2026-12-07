@@ -7,7 +7,10 @@ Some functions that cannot be in pdf.py file to prevent import loop.
 from io import BytesIO
 import logging
 
+from datetime import datetime
+
 from django.core.files import File
+from django.db import transaction
 from membership.billing import pdf
 
 
@@ -62,3 +65,31 @@ def get_bill_pdf(bill, payments=None):
         pdf_fp.close()
 
     return bill.pdf_file.read()
+
+
+class _Rollback(Exception):
+    pass
+
+
+def get_bill_preview_pdf(membership):
+    """
+    Example bill for a member, with the name, address and fee the next bill
+    would have. A billing cycle is needed for rendering; it is created and
+    rolled back, so nothing is saved, numbered or sent.
+    :param membership: Membership
+    :return: pdf file content
+    """
+    from membership.models import BillingCycle  # here to prevent import loop
+
+    pdf_fp = BytesIO()
+    try:
+        with transaction.atomic():
+            cycle = BillingCycle(membership=membership, start=datetime.now())
+            cycle.save()
+            p = pdf.PDFInvoicePreview(pdf_fp)
+            p.addCycle(cycle)
+            p.generate()
+            raise _Rollback()
+    except _Rollback:
+        pass
+    return pdf_fp.getvalue()

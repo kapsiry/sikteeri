@@ -1,0 +1,12 @@
+HUOM! Tätä laskua ei voitu toimittaa {% if is_organization %}verkkolaskuna{% else %}e-laskuna verkkopankkiisi{% endif %}, joten lähetämme
+sen sähköpostilla. Tämä lasku korvaa {% if is_organization %}verkkolaskun{% else %}e-laskun{% endif %}: viitenumero ja summa ovat
+samat, ja eräpäivä on laskettu tästä viestistä. Jos lasku on jo maksettu, tämä
+viesti on aiheeton.
+
+Lähetämme laskut toistaiseksi sähköpostilla.
+{% if is_organization %}Ilmoita meille voimassa oleva verkkolaskuosoite ja välittäjätunnus, niin
+palaamme verkkolaskuihin: {{ billing_email }}{% else %}Jos haluat laskut jatkossa e-laskuina, tilaa e-lasku uudelleen verkkopankissasi.
+Jos pankissasi ei ole muuttunut mitään ja e-laskun pitäisi toimia, kerro
+siitä meille: {{ billing_email }}{% endif %}
+
+----------------------------------------------------------------------

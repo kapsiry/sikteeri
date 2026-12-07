@@ -1,6 +1,6 @@
 from django.contrib import admin
 from membership.models import Membership, Contact, Fee, BillingCycle, Bill,\
-    Payment
+    Payment, InvoicingDetails
 
 
 class ContactAdmin(admin.ModelAdmin):
@@ -31,3 +31,15 @@ admin.site.register(Fee)
 admin.site.register(BillingCycle)
 admin.site.register(Bill)
 admin.site.register(Payment)
+
+
+class InvoicingDetailsAdmin(admin.ModelAdmin):
+    """For the rare cases the member pages do not cover, such as ending a
+    pause of e-invoicing by hand."""
+    raw_id_fields = ['membership']
+    list_display = ['membership', 'channel', 'einvoice_address', 'einvoice_operator', 'einvoice_paused_on']
+    list_filter = ['channel']
+    search_fields = ['=membership__id', 'einvoice_address']
+
+
+admin.site.register(InvoicingDetails, InvoicingDetailsAdmin)
