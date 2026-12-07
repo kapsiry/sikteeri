@@ -1154,3 +1154,33 @@ msgstr "Jäsen %s muutettu yhteisöjäseneksi onnistuneesti."
 #: membership/views.py:1038
 msgid "Recipient e-mail address"
 msgstr "Vastaanottajan sähköpostiosoite"
+
+msgid "Dissociation pending until"
+msgstr "Eron voi käsitellä vasta"
+
+msgid "Right away"
+msgstr "Heti"
+
+#, python-format
+msgid "When the paid period ends (%s)"
+msgstr "Kun maksettu kausi päättyy (%s)"
+
+msgid "Dissociation can be handled"
+msgstr "Eron voi käsitellä"
+
+msgid "Requests dissociation on"
+msgstr "Pyytää eroa"
+
+msgid ""
+"Dissociation can't wait for the end of the paid period, because the member "
+"has unpaid bills."
+msgstr ""
+"Eroa ei voi ajastaa maksetun kauden loppuun, koska jäsenellä on maksamattomia "
+"laskuja."
+
+msgid ""
+"Dissociation can't wait for the end of the paid period, because the member "
+"has no current billing cycle."
+msgstr ""
+"Eroa ei voi ajastaa maksetun kauden loppuun, koska jäsenellä ei ole "
+"voimassa olevaa laskutuskautta."

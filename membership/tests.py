@@ -29,7 +29,7 @@ from django.http import HttpResponse, HttpRequest
 from django.utils.translation import gettext_lazy as _
 
 from membership import email_utils
-from membership.models import (Bill, BillingCycle, Contact, CancelledBill, Membership,
+from membership.models import (Bill, BillingCycle, Contact, CancelledBill, Membership, STATUS_DIS_REQUESTED,
                                MembershipOperationError, MembershipAlreadyStatus,
                                Fee, Payment, PaymentAttachedError, MEMBER_STATUS)
 from membership.models import logger as models_logger
@@ -1669,6 +1669,206 @@ class MemberDissociationRequestedTest(TestCase):
         m.request_dissociation(self.user)
         m.dissociate(self.user)
         self.assertRaises(MembershipOperationError, m.request_dissociation, self.user)
+
+
+class DissociationAtPaidPeriodEndTest(TestCase):
+    fixtures = ['membership_fees.json', 'test_user.json']
+
+    def setUp(self):
+        self.user = User.objects.get(id=1)
+        self.client.login(username='admin', password='dhtn')
+
+    def approved_member(self):
+        m = create_dummy_member('N')
+        m.preapprove(self.user)
+        m.approve(self.user)
+        return m
+
+    def member_with_cycle(self, is_paid=True, start_days_ago=100):
+        """An approved member whose current cycle started some days ago."""
+        m = self.approved_member()
+        start = datetime.now() - timedelta(days=start_days_ago)
+        cycle = BillingCycle.objects.create(membership=m, start=start, end=start + timedelta(days=365),
+                                            sum=Decimal('40.00'), is_paid=is_paid)
+        Bill.objects.create(billingcycle=cycle, due_date=start + timedelta(days=14))
+        return m, cycle
+
+    def add_next_cycle(self, cycle, is_paid=False):
+        """The cycle makebills creates during the last month of the current one."""
+        next_cycle = BillingCycle.objects.create(membership=cycle.membership, start=cycle.end,
+                                                 end=cycle.end + timedelta(days=365),
+                                                 sum=Decimal('40.00'), is_paid=is_paid)
+        Bill.objects.create(billingcycle=next_cycle, due_date=datetime.now() + timedelta(days=14))
+        return next_cycle
+
+    def make_pending_date_pass(self, m):
+        Membership.objects.filter(pk=m.pk).update(dissociation_pending_until=datetime.now() - timedelta(days=1))
+        m.refresh_from_db()
+
+    def test_waits_for_the_end_of_the_current_cycle(self):
+        m, cycle = self.member_with_cycle()
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        self.assertEqual(m.status, STATUS_DIS_REQUESTED)
+        self.assertIsNotNone(m.dissociation_requested)
+        self.assertEqual(m.dissociation_pending_until, cycle.end)
+        self.assertEqual(m.dissociation_pending(), cycle.end)
+
+    def test_uses_current_cycle_when_next_one_is_already_billed(self):
+        m, cycle = self.member_with_cycle(start_days_ago=350)
+        self.add_next_cycle(cycle)
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        self.assertEqual(m.dissociation_pending_until, cycle.end)
+
+    def test_refused_when_current_cycle_is_unpaid(self):
+        m, cycle = self.member_with_cycle(is_paid=False)
+        self.assertTrue(m.has_unpaid_bills())
+        self.assertIsNone(m.paid_period_end())
+        self.assertRaises(MembershipOperationError, m.request_dissociation, self.user, at_paid_period_end=True)
+        self.assertEqual(Membership.objects.get(pk=m.pk).status, 'A')
+
+    def test_refused_when_an_earlier_cycle_is_unpaid(self):
+        m, cycle = self.member_with_cycle()
+        BillingCycle.objects.create(membership=m, start=cycle.start - timedelta(days=365), end=cycle.start,
+                                    sum=Decimal('40.00'), is_paid=False)
+        self.assertRaises(MembershipOperationError, m.request_dissociation, self.user, at_paid_period_end=True)
+
+    def test_cancelled_bill_does_not_count_as_unpaid(self):
+        m, cycle = self.member_with_cycle()
+        old = BillingCycle.objects.create(membership=m, start=cycle.start - timedelta(days=365), end=cycle.start,
+                                          sum=Decimal('40.00'), is_paid=False)
+        old_bill = Bill.objects.create(billingcycle=old, due_date=old.start + timedelta(days=14))
+        CancelledBill.objects.create(bill=old_bill)
+        self.assertFalse(m.has_unpaid_bills())
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        self.assertEqual(m.dissociation_pending_until, cycle.end)
+
+    def test_refused_without_a_current_cycle(self):
+        m = self.approved_member()
+        self.assertRaises(MembershipOperationError, m.request_dissociation, self.user, at_paid_period_end=True)
+        self.assertEqual(Membership.objects.get(pk=m.pk).status, 'A')
+
+    def test_immediate_request_is_not_pending(self):
+        m, cycle = self.member_with_cycle(is_paid=False)
+        m.request_dissociation(self.user)
+        self.assertIsNone(m.dissociation_pending_until)
+        self.assertIsNone(m.dissociation_pending())
+
+    def test_not_pending_after_the_date(self):
+        m, cycle = self.member_with_cycle()
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        self.make_pending_date_pass(m)
+        self.assertIsNone(m.dissociation_pending())
+
+    def test_cannot_dissociate_before_the_date(self):
+        m, cycle = self.member_with_cycle()
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        self.assertRaises(MembershipOperationError, m.dissociate, self.user)
+        self.assertEqual(Membership.objects.get(pk=m.pk).status, STATUS_DIS_REQUESTED)
+
+    def test_can_dissociate_after_the_date(self):
+        m, cycle = self.member_with_cycle()
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        self.make_pending_date_pass(m)
+        m.dissociate(self.user)
+        self.assertEqual(m.status, 'I')
+
+    def test_nobody_is_dissociated_automatically(self):
+        m, cycle = self.member_with_cycle()
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        self.make_pending_date_pass(m)
+        makebills()
+        self.assertEqual(Membership.objects.get(pk=m.pk).status, STATUS_DIS_REQUESTED)
+
+    def test_next_bill_is_cancelled_at_dissociation(self):
+        m, cycle = self.member_with_cycle(start_days_ago=350)
+        next_cycle = self.add_next_cycle(cycle)
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        self.assertFalse(next_cycle.is_cancelled())
+        self.make_pending_date_pass(m)
+        m.dissociate(self.user)
+        self.assertTrue(BillingCycle.objects.get(pk=next_cycle.pk).is_cancelled())
+
+    def test_cancelling_the_request_clears_the_date(self):
+        m, cycle = self.member_with_cycle()
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        m.cancel_dissociation_request(self.user)
+        self.assertEqual(m.status, 'A')
+        self.assertIsNone(m.dissociation_pending_until)
+
+    def test_view_requests_at_paid_period_end(self):
+        m, cycle = self.member_with_cycle()
+        url = '/membership/memberships/request_dissociation/%s/' % m.id
+        self.assertContains(self.client.get(url), 'value="paid_period_end"')
+        response = self.client.post(url, {'when': 'paid_period_end', 'confirm': True})
+        self.assertRedirects(response, '/membership/memberships/edit/%s/' % m.id)
+        m.refresh_from_db()
+        self.assertEqual(m.status, STATUS_DIS_REQUESTED)
+        self.assertEqual(m.dissociation_pending_until, cycle.end)
+
+    def test_view_requests_right_away(self):
+        m, cycle = self.member_with_cycle()
+        url = '/membership/memberships/request_dissociation/%s/' % m.id
+        self.client.post(url, {'when': 'now', 'confirm': True})
+        m.refresh_from_db()
+        self.assertEqual(m.status, STATUS_DIS_REQUESTED)
+        self.assertIsNone(m.dissociation_pending_until)
+
+    def test_view_requires_confirmation(self):
+        m, cycle = self.member_with_cycle()
+        url = '/membership/memberships/request_dissociation/%s/' % m.id
+        self.client.post(url, {'when': 'paid_period_end'})
+        self.assertEqual(Membership.objects.get(pk=m.pk).status, 'A')
+
+    def test_view_does_not_offer_the_option_with_unpaid_bills(self):
+        m, cycle = self.member_with_cycle(is_paid=False)
+        url = '/membership/memberships/request_dissociation/%s/' % m.id
+        self.assertNotContains(self.client.get(url), 'value="paid_period_end"')
+        self.client.post(url, {'when': 'paid_period_end', 'confirm': True})
+        self.assertEqual(Membership.objects.get(pk=m.pk).status, 'A')
+
+    def test_list_shows_pending_request_outside_the_cart(self):
+        pending, cycle = self.member_with_cycle()
+        pending.request_dissociation(self.user, at_paid_period_end=True)
+        ready, cycle = self.member_with_cycle()
+        ready.request_dissociation(self.user)
+        response = self.client.get('/membership/memberships/dissociation_requested/')
+        self.assertContains(response, '<li class="list_item dissociation_pending" id="%s">' % pending.id)
+        self.assertContains(response, '<li class="list_item disassociatable" id="%s">' % ready.id)
+
+    def test_list_works_with_requests_made_before_the_date_existed(self):
+        m = self.approved_member()
+        m.request_dissociation(self.user)
+        self.assertIsNone(m.dissociation_pending_until)
+        response = self.client.get('/membership/memberships/dissociation_requested/')
+        self.assertContains(response, '<li class="list_item disassociatable" id="%s">' % m.id)
+
+    def test_plain_list_leaves_out_pending_requests_until_the_date(self):
+        pending, cycle = self.member_with_cycle()
+        pending.request_dissociation(self.user, at_paid_period_end=True)
+        ready, cycle = self.member_with_cycle()
+        ready.request_dissociation(self.user)
+        url = '/membership/memberships/dissociation_requested-plain/'
+        response = self.client.get(url)
+        self.assertContains(response, '#%s ' % ready.id)
+        self.assertNotContains(response, '#%s ' % pending.id)
+        self.make_pending_date_pass(pending)
+        self.assertContains(self.client.get(url), '#%s ' % pending.id)
+
+    def test_cart_request_cannot_dissociate_before_the_date(self):
+        m, cycle = self.member_with_cycle()
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        response = self.client.post('/membership/handle_json/',
+                                    json.dumps({"requestType": "DISASSOCIATE", "payload": m.id}),
+                                    content_type='application/json')
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(Membership.objects.get(pk=m.pk).status, STATUS_DIS_REQUESTED)
+
+    def test_member_page_hides_dissociate_link_while_pending(self):
+        m, cycle = self.member_with_cycle()
+        m.request_dissociation(self.user, at_paid_period_end=True)
+        response = self.client.get('/membership/memberships/edit/%s/' % m.id)
+        self.assertNotContains(response, '/membership/memberships/dissociate/%s/' % m.id)
+        self.assertNotContains(response, 'name="dissociation_pending_until"')
 
 
 class MemberCancelDissociationRequestTest(TestCase):
