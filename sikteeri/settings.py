@@ -105,6 +105,9 @@ BILL_DAYS_TO_DUE = int(get_required('BILL_DAYS_TO_DUE'))
 # Send reminders how many days after previous due date?
 REMINDER_GRACE_DAYS = int(get_required('REMINDER_GRACE_DAYS'))
 ENABLE_REMINDERS = config.get('ENABLE_REMINDERS', False)
+# A payment made with an earlier year's reference number is accepted for a
+# bill if it was made at most this many days before the bill was created.
+EARLY_PAYMENT_MAX_DAYS = int(config.get('EARLY_PAYMENT_MAX_DAYS', 60))
 
 # A member whose dissociation waits for the end of the paid period is reminded
 # of it by email this many days before that day. 0: not reminded.
