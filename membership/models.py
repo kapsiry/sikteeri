@@ -192,13 +192,13 @@ class Contact(models.Model):
         if self.organization_name:
             return self.organization_name
         else:
-            return '%s %s' % (self.first_name, self.last_name)
+            return ('%s %s' % (self.first_name, self.last_name)).strip()
 
     def __str__(self):
         if self.organization_name:
             return self.organization_name
         else:
-            return '%s %s' % (self.last_name, self.first_name)
+            return ('%s %s' % (self.last_name, self.first_name)).strip()
 
 
 class MembershipManager(models.Manager):

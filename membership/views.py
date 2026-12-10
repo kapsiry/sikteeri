@@ -25,15 +25,16 @@ from services.models import Alias, Service, ServiceType
 
 from membership.templatetags.sorturl import lookup_sort
 from membership.decorators import trusted_host_required
-from membership.forms import PersonApplicationForm, OrganizationApplicationForm, PersonContactForm, ServiceForm, \
-    ContactForm, InvoicingDetailsForm
+from membership.forms import PersonApplicationForm, OrganizationApplicationForm, ContactForm, \
+    InvoicingDetailsForm
 from membership.utils import log_change, serializable_membership_info, admtool_membership_details, \
     get_client_ip, bake_log_entries
 from membership.public_memberlist import public_memberlist_data
 from membership.unpaid_members import unpaid_members_data, members_to_lock
 from membership.billing.payments import process_op_csv, process_procountor_csv
-from membership.models import Contact, Membership, MEMBER_TYPES_DICT, Bill, BillingCycle, Payment, ApplicationPoll, \
-    MembershipAlreadyStatus, MembershipOperationError, STATUS_DIS_REQUESTED, InvoicingDetails
+from membership.models import Contact, Membership, MEMBER_TYPES_DICT, Bill, BillingCycle, Payment, \
+    MembershipAlreadyStatus, MembershipOperationError, STATUS_DIS_REQUESTED, InvoicingDetails, \
+    INVOICING_CHANNEL_EMAIL, INVOICING_CHANNEL_EINVOICE
 from services.views import check_alias_availability, validate_alias
 
 logger = logging.getLogger("membership.views")
@@ -93,10 +94,10 @@ def person_application(request, template_name='membership/new_person_application
                 contact_dict = {}
                 for k, v in list(f.items()):
                     if k not in ['nationality', 'municipality',
-                                 'public_memberlist', 'email_forward',
+                                 'email_forward',
                                  'unix_login', 'extra_info',
                                  'mysql_database', 'postgresql_database',
-                                 'login_vhost', 'poll', 'poll_other',
+                                 'login_vhost',
                                  'birth_year']:
                         contact_dict[k] = v
 
@@ -110,7 +111,6 @@ def person_application(request, template_name='membership/new_person_application
                                         person=person,
                                         nationality=f['nationality'],
                                         municipality=f['municipality'],
-                                        public_memberlist=f['public_memberlist'],
                                         birth_year=f['birth_year'],
                                         extra_info=f['extra_info'])
                 membership.save()
@@ -152,14 +152,6 @@ def person_application(request, template_name='membership/new_person_application
                 logger.debug("Attempting to save with the following services: %s." % ", ".join((str(service) for service in services)))
                 # End of services
 
-                if f['poll'] is not None:
-                    answer = f['poll']
-                    if answer == 'other':
-                        answer = '%s: %s' % (answer, f['poll_other'])
-                    pollanswer = ApplicationPoll(membership=membership,
-                                                 answer=answer)
-                    pollanswer.save()
-
                 logger.info("New application {person} from {ip}:.".format(person=person, ip=get_client_ip(request)))
                 send_mail(_('Membership application received'),
                           render_to_string('membership/application_confirmation.txt',
@@ -180,223 +172,178 @@ def person_application(request, template_name='membership/new_person_application
         "title": _("Person member application")})
 
 
+# Session keys of the earlier five-step form, removed when an application is saved
+OLD_ORGANIZATION_APPLICATION_SESSION_KEYS = ['membership', 'organization', 'billing_contact', 'tech_contact',
+                                             'services']
+
+# The application forms that work as one page and a confirmation page. The
+# key is also the session key and the first part of the URL names.
+APPLICATION_KINDS = {
+    'organization': {
+        'form': OrganizationApplicationForm,
+        'member_type': 'O',
+        'title': _('Organization application'),
+        'heading': _("Organization member's application form"),
+        # The rules (3 §): an organization member is a non-profit entity with legal capacity
+        'intro': _('This is the membership application form for non-profit organizations with legal '
+                   'capacity, such as registered associations. A company can apply for supporting '
+                   'membership.'),
+    },
+}
+
+
 # Public access
-def organization_application(request, template_name='membership/new_organization_application.html'):
+def organization_application(request, kind='organization',
+                             template_name='membership/new_organization_application.html'):
+    """The whole application on one page. Valid data goes to the session
+    and the applicant to the confirmation page; nothing is saved yet."""
     if settings.MAINTENANCE_MESSAGE is not None:
         return redirect('frontpage')
+    config = APPLICATION_KINDS[kind]
     if request.method == 'POST':
-        form = OrganizationApplicationForm(request.POST)
-
+        form = config['form'](request.POST)
         if form.is_valid():
-            f = form.cleaned_data
-
-            d = {}
-            for k, v in list(f.items()):
-                if k not in ['nationality', 'municipality', 'extra_info',
-                             'public_memberlist', 'organization_registration_number']:
-                    d[k] = v
-
-            organization = Contact(**d)
-            membership = Membership(type='O', status='N',
-                                    nationality=f['nationality'],
-                                    municipality=f['municipality'],
-                                    extra_info=f['extra_info'],
-                                    organization_registration_number=f['organization_registration_number'],
-                                    public_memberlist=f['public_memberlist'])
-
-            request.session.set_expiry(0) # make this expire when the browser exits
-            request.session['membership'] = model_to_dict(membership)
-
-            organization_dict = model_to_dict(organization)
-            request.session['organization'] = organization_dict
-            return redirect('organization_application_add_contact', 'billing_contact')
+            request.session.set_expiry(0)  # make this expire when the browser exits
+            request.session[kind + '_application'] = form.cleaned_data
+            return redirect(kind + '_application_review')
     else:
-        form = OrganizationApplicationForm()
+        # Coming back from the confirmation page to change something
+        form = config['form'](initial=request.session.get(kind + '_application'))
     return render(request, template_name,
-                  {"form": form, "title": _('Organization application')})
+                  {"form": form, "title": config['title'], "heading": config['heading'],
+                   "intro": config['intro']})
 
 
-# Public access
-def organization_application_add_contact(request, contact_type,
-                                         template_name='membership/new_organization_application_add_contact.html'):
-    forms = ['billing_contact', 'tech_contact']
-    if contact_type not in forms:
-        return HttpResponseForbidden("Access denied")
-
-    if contact_type == 'billing_contact':
-        type_text = _('Billing contact')
-    elif contact_type == 'tech_contact':
-        type_text = _('Technical contact')
-
-    if request.method == 'POST':
-        form = PersonContactForm(request.POST)
-
-        if (form.is_valid() or                 # contact is actually filled
-            len(form.changed_data) == 0 or     # form is empty
-            form.changed_data == ['country']): # only the country field is filled (this comes from form defaults)
-
-            if form.is_valid():
-                f = form.cleaned_data
-                contact = Contact(**f)
-                contact_dict = model_to_dict(contact)
-                request.session[contact_type] = contact_dict
-            else:
-                request.session[contact_type] = None
-
-            next_idx = forms.index(contact_type) + 1
-            if next_idx == len(forms):
-                return redirect('organization_application_services')
-            return redirect('organization_application_add_contact', forms[next_idx])
-    else:
-        if contact_type in request.session:
-            form = PersonContactForm(request.session[contact_type])
-        else:
-            form = PersonContactForm()
-    return render(request, template_name, {"form": form, "contact_type": type_text,
-                                           "step_number": forms.index(contact_type) + 2,
-                                           "title": '{title} - {part}'.format(title=_('Organization application'),
-                                                                              part=type_text)})
-
-
-# Public access
-def organization_application_services(request, template_name='membership/new_organization_application_services.html'):
-    if 'services' in request.session:
-        form = ServiceForm({'mysql_database': request.session.get('mysql', ''),
-                            'postgresql_database': request.session.get('postgresql', ''),
-                            'login_vhost': request.session.get('login_vhost', ''),
-                            'unix_login': request.session.get('unix_login', '')})
-    else:
-        form = ServiceForm()
-
-    if request.method == 'POST':
-        form = ServiceForm(request.POST)
-        if form.is_valid():
-            f = form.cleaned_data
-
-            services = {'unix_login': f['unix_login']}
-
-            if f['mysql_database'] != False:
-                services['mysql_database'] = f['unix_login']
-            elif 'mysql_database' in services:
-                del services['mysql_database']
-            if f['postgresql_database'] != False:
-                services['postgresql_database'] = f['unix_login']
-            elif 'postgresql' in services:
-                del services['postgresql']
-            if f['login_vhost'] != False:
-                services['login_vhost'] = f['unix_login']
-            elif 'login_vhost' in services:
-                del services['login_vhost']
-
-            request.session['services'] = services
-            return redirect('organization_application_review')
-        else:
-            if 'services' in request.session:
-                del request.session['services']
-
-    return render(request, template_name,
-                  {"form": form, "title": '{title} - {part}'.format(title=_('Organization application'),
-                                                                    part=_('Choose services'))})
-
-
-# Public access
-def organization_application_review(request, template_name='membership/new_organization_application_review.html'):
-    # Maybe submitting form again after already submitting?
-    if request.session.get('membership') is None:
+def _application_from_session(request, kind):
+    """The application waiting in the session as a validated form, or None"""
+    data = request.session.get(kind + '_application')
+    if data is None:
         messages.error(request, _("Required data missing. Maybe attempted to submit application twice?"))
-        return redirect('organization_application')
-
-    forms = []
-    combo_dict = request.session['membership']
-    for k, v in list(request.session['organization'].items()):
-        combo_dict[k] = v
-    forms.append(OrganizationApplicationForm(combo_dict))
-    if request.session.get('billing_contact') is not None:
-        forms.append(PersonContactForm(request.session['billing_contact']))
-        forms[-1].name = _("Billing contact")
-    if request.session.get('tech_contact') is not None:
-        forms.append(PersonContactForm(request.session['tech_contact']))
-        forms[-1].name = _("Technical contact")
-    return render(request, template_name,
-                  {"forms": forms, "services": request.session['services'],
-                   "title": '{title} - {part}'.format(title=_('Organization application'), part=_('Review'))})
+        return None
+    form = APPLICATION_KINDS[kind]['form'](data)
+    if not form.is_valid():
+        # For example the login was taken by someone else in the meantime
+        messages.error(request, _("Please check the application."))
+        return None
+    return form
 
 
 # Public access
-def organization_application_save(request):
-    # Maybe submitting form again after already submitting?
-    if request.session.get('membership') is None:
-        messages.error(request, _("Required data missing. Maybe attempted to submit application twice?"))
-        return redirect('organization_application')
+def organization_application_review(request, kind='organization',
+                                    template_name='membership/new_organization_application_review.html'):
+    """Read-only confirmation page"""
+    form = _application_from_session(request, kind)
+    if form is None:
+        return redirect(kind + '_application')
+    warnings = form.warnings() if hasattr(form, 'warnings') else []
+    return render(request, template_name,
+                  {"sections": form.review_sections(), "warnings": warnings,
+                   "form_url_name": kind + '_application', "save_url_name": kind + '_application_save',
+                   "title": '{title} - {part}'.format(title=APPLICATION_KINDS[kind]['title'], part=_('Review'))})
+
+
+def _save_organization(f, member_type):
+    """Save an organization's application. Returns the membership, the
+    invoicing details and the services that were asked for."""
+    address = {'street_address': f['street_address'], 'postal_code': f['postal_code'],
+               'post_office': f['post_office'], 'country': f['country']}
+
+    organization = Contact(organization_name=f['organization_name'], email=f['email'], sms=f['sms'],
+                           **address)
+    organization.save()
+    membership = Membership(type=member_type, status='N', organization=organization,
+                            nationality=str(_('Finnish nationality')),
+                            municipality=f['municipality'],
+                            extra_info=f['extra_info'],
+                            organization_registration_number=f['organization_registration_number'])
+
+    # Bills go to the billing contact when there is one, so it is made
+    # only when the invoicing e-mail or address differs from the organization's own.
+    # The organization's address is not copied to it: an empty address means
+    # the organization's own, so a change of address is made in one place.
+    has_billing_address = bool(f['billing_street_address'])
+    if has_billing_address or f['billing_email'].lower() != f['email'].lower():
+        billing_address = {}
+        if has_billing_address:
+            billing_address = {'street_address': f['billing_street_address'],
+                               'postal_code': f['billing_postal_code'],
+                               'post_office': f['billing_post_office'],
+                               'country': f['country']}
+        billing_contact = Contact(organization_name=f['organization_name'], email=f['billing_email'],
+                                  sms=f['sms'], **billing_address)
+        billing_contact.save()
+        membership.billing_contact = billing_contact
+
+    if f.get('tech_name'):
+        first_name, __, last_name = f['tech_name'].partition(' ')
+        tech_contact = Contact(first_name=first_name, last_name=last_name, email=f['tech_email'])
+        tech_contact.save()
+        membership.tech_contact = tech_contact
+
+    membership.save()
+
+    invoicing_details = InvoicingDetails(
+        membership=membership,
+        channel=INVOICING_CHANNEL_EINVOICE if f['einvoice_address'] else INVOICING_CHANNEL_EMAIL,
+        einvoice_address=f['einvoice_address'], einvoice_operator=f['einvoice_operator'],
+        buyer_reference=f['buyer_reference'], order_number=f['order_number'],
+        accounting_reference=f['accounting_reference'], agreement_number=f['agreement_number'],
+        contact_person=f['contact_person'])
+    invoicing_details.full_clean()
+    invoicing_details.save()
+
+    services = []
+    if f.get('unix_login'):
+        login_alias = Alias(owner=membership, name=f['unix_login'], account=True)
+        login_alias.save()
+        wanted = [('UNIX account', f['unix_login'])]
+        if f['mysql_database']:
+            wanted.append(('MySQL database', f['unix_login'].replace('-', '_')))
+        if f['postgresql_database']:
+            wanted.append(('PostgreSQL database', f['unix_login']))
+        if f['login_vhost']:
+            wanted.append(('WWW vhost', f['unix_login']))
+        for servicetype, data in wanted:
+            service = Service(servicetype=ServiceType.objects.get(servicetype=servicetype),
+                              alias=login_alias, owner=membership, data=data)
+            service.save()
+            services.append(service)
+    return membership, invoicing_details, services
+
+
+# Public access
+def organization_application_save(request, kind='organization'):
+    if request.method != 'POST':
+        return redirect(kind + '_application_review')
+    form = _application_from_session(request, kind)
+    if form is None:
+        return redirect(kind + '_application')
+    f = form.cleaned_data
 
     with transaction.atomic():
-        membership = Membership(type='O', status='N',
-                                nationality=request.session['membership']['nationality'],
-                                municipality=request.session['membership']['municipality'],
-                                extra_info=request.session['membership']['extra_info'],
-                                organization_registration_number=request.session['membership']['organization_registration_number'])
-
-        organization = Contact(**request.session['organization'])
-        organization.save()
-        membership.organization = organization
-
-        if request.session.get('billing_contact') is not None:
-            billing_contact = Contact(**request.session['billing_contact'])
-            billing_contact.save()
-            membership.billing_contact = billing_contact
-
-        if request.session.get('tech_contact') is not None:
-            tech_contact = Contact(**request.session['tech_contact'])
-            tech_contact.save()
-            membership.tech_contact = tech_contact
-
-        membership.save()
-
-        services = []
-        services_request = request.session['services']
-        login_alias = Alias(owner=membership, name=services_request['unix_login'], account=True)
-        login_alias.save()
-        unix_account_service = Service(servicetype=ServiceType.objects.get(servicetype='UNIX account'),
-                                       alias=login_alias, owner=membership, data=services_request['unix_login'])
-        unix_account_service.save()
-        services.append(unix_account_service)
-        if 'mysql_database' in services_request:
-            mysql_service = Service(servicetype=ServiceType.objects.get(servicetype='MySQL database'),
-                                    alias=login_alias, owner=membership,
-                                    data=services_request['mysql_database'].replace('-', '_'))
-            mysql_service.save()
-            services.append(mysql_service)
-        if 'postgresql_database' in services_request:
-            postgresql_service = Service(servicetype=ServiceType.objects.get(servicetype='PostgreSQL database'),
-                                         alias=login_alias, owner=membership,
-                                         data=services_request['postgresql_database'])
-            postgresql_service.save()
-            services.append(postgresql_service)
-        if 'login_vhost' in services_request:
-            login_vhost_service = Service(servicetype=ServiceType.objects.get(servicetype='WWW vhost'),
-                                          alias=login_alias, owner=membership,
-                                          data=services_request['login_vhost'])
-            login_vhost_service.save()
-            services.append(login_vhost_service)
+        membership, invoicing_details, services = _save_organization(
+            f, APPLICATION_KINDS[kind]['member_type'])
 
         send_mail(_('Membership application received'),
                   render_to_string('membership/application_confirmation.txt',
-                                   { 'membership': membership,
-                                     'membership_type': MEMBER_TYPES_DICT[membership.type],
-                                     'organization': membership.organization,
-                                     'billing_contact': membership.billing_contact,
-                                     'tech_contact': membership.tech_contact,
-                                     'ip': get_client_ip(request),
-                                     'services': services}),
+                                   {'membership': membership,
+                                    'membership_type': MEMBER_TYPES_DICT[membership.type],
+                                    'organization': membership.organization,
+                                    'billing_contact': membership.billing_contact,
+                                    'tech_contact': membership.tech_contact,
+                                    'invoicing_details': invoicing_details,
+                                    'billing_email': f.get('billing_email'),
+                                    'ip': get_client_ip(request),
+                                    'services': services}),
                   settings.FROM_EMAIL,
                   [membership.email_to()], fail_silently=False)
 
-        logger.info("New application {organization} from {ip}:.".format(organization=organization, ip=get_client_ip(request)))
-        request.session.set_expiry(0)  # make this expire when the browser exits
-        for i in ['membership', 'billing_contact', 'tech_contact', 'services']:
-            if i in request.session:
-                del request.session[i]
-        return redirect('new_organization_application_success')
+        logger.info("New application {applicant} from {ip}:.".format(applicant=membership.primary_contact(),
+                                                                     ip=get_client_ip(request)))
+        for key in [kind + '_application'] + OLD_ORGANIZATION_APPLICATION_SESSION_KEYS:
+            if key in request.session:
+                del request.session[key]
+        return redirect(kind + '_application_success')
 
 
 @permission_required('membership.manage_members')
