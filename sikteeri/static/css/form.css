@@ -267,6 +267,34 @@ input[type="submit"] {
     vertical-align: top;
 }
 
+/* Forms laid out like the applications may have a drop-down list too.
+   It gets the same box as the text fields, so their edges line up. */
+#new_application select {
+    box-sizing: content-box;
+    margin: 0 0.4em;
+    padding: 0.2em;
+    vertical-align: top;
+    width: 200px;
+}
+
+/* A checkbox laid out like the other fields: a cell as wide as a text
+   field holds the box, so the help text starts where the others do */
+#new_application span.field-cell {
+    display: inline-block;
+    box-sizing: content-box;
+    width: 200px;
+    margin: 0 0.4em;
+    padding: 0.2em;
+    border: 1px solid transparent;
+    vertical-align: top;
+}
+
+#new_application span.field-cell input {
+    width: auto;
+    margin: 2px 0 0 0;
+    vertical-align: top;
+}
+
 /* Register lookups on the member and invoicing pages: set apart from the
    links above, the two searches side by side */
 .lookup_links {

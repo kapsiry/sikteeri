@@ -55,9 +55,9 @@ Tarkista hakemuksen tiedot:
   Nimi:               {{ tech_contact.name }}
   Sähköposti:         {{ tech_contact.email }}
 {% endif %}{% endif %}
-Pyydetyt jäsenpalvelut:
+{% if services %}Pyydetyt jäsenpalvelut:
 {% for service in services %} - {{ service }}
-{% endfor %}{% if membership.extra_info %}
+{% endfor %}{% endif %}{% if membership.extra_info %}
 Lisätietoja:
 {{ membership.extra_info|safe }}
 {% endif %}

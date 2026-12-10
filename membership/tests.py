@@ -1599,6 +1599,14 @@ class InvoicingDetailsTest(TestCase):
         text = Bill.objects.get(billingcycle__membership=m).render_as_text()
         self.assertIn('\n90100 OULU ', text)
 
+    def test_bills_have_no_note_for_supporting_members(self):
+        m = create_dummy_member('N', type='S')
+        m.preapprove(self.user)
+        m.approve(self.user)
+        makebills()
+        text = Bill.objects.get(billingcycle__membership=m).render_as_text()
+        self.assertNotIn('Huomio', text)
+
     def test_deleting_member_deletes_details(self):
         self.details(einvoice_address='003712345671', einvoice_operator='003721291126', channel='I').save()
         self.m.delete_membership(self.user)
@@ -1957,6 +1965,197 @@ class OrganizationApplicationTest(TestCase):
         makebills()
         text = Bill.objects.get(billingcycle__membership=m).render_as_text()
         self.assertEqual(text.count('Esimerkkiyhdistys ry'), 1)
+
+
+class SupportingOrganizationApplicationTest(TestCase):
+    fixtures = ['membership_fees.json', 'test_user.json']
+
+    FORM = '/membership/application/supporting/organization/'
+    REVIEW = FORM + 'review/'
+    SAVE = FORM + 'save/'
+    SUCCESS = FORM + 'success/'
+
+    def setUp(self):
+        self.post_data = {
+            "organization_name": "Esimerkki Oy",
+            "organization_registration_number": "1234567-1",
+            "municipality": "Oulu",
+            "street_address": "Esimerkkikatu 1",
+            "postal_code": "90100",
+            "post_office": "Oulu",
+            "country": "Suomi",
+            "email": "toimisto@example.com",
+            "billing_email": "toimisto@example.com",
+        }
+
+    def apply(self, **changes):
+        self.post_data.update(changes)
+        self.assertRedirects(self.client.post(self.FORM, self.post_data), self.REVIEW)
+        self.assertEqual(Membership.objects.count(), 0)
+        self.assertEqual(self.client.get(self.REVIEW).status_code, 200)
+        self.assertRedirects(self.client.post(self.SAVE), self.SUCCESS)
+        return Membership.objects.get()
+
+    def test_form_has_no_account_sections(self):
+        response = self.client.get(self.FORM)
+        self.assertEqual(response.status_code, 200)
+        for name in ['unix_login', 'tech_name', 'mysql_database', 'public_memberlist']:
+            self.assertNotContains(response, 'name="%s"' % name)
+        self.assertContains(response, 'name="einvoice_address"')
+
+    def test_application(self):
+        m = self.apply()
+        self.assertEqual((m.type, m.status), ('S', 'N'))
+        self.assertIsNone(m.person)
+        self.assertEqual(m.organization.organization_name, 'Esimerkki Oy')
+        self.assertEqual(m.organization.sms, '')
+        self.assertEqual(m.organization_registration_number, '1234567-1')
+        self.assertEqual(m.invoicing_details.channel, 'E')
+        self.assertEqual(Alias.objects.count(), 0)
+        self.assertEqual(Service.objects.count(), 0)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertNotIn('Pyydetyt jäsenpalvelut', mail.outbox[0].body)
+        self.assertNotIn('supporting_organization_application', self.client.session)
+
+    def test_einvoice_and_billing_contact(self):
+        m = self.apply(einvoice_address='003712345671', einvoice_operator='003721291126',
+                       billing_email='laskut@example.com', sms='0401234567')
+        self.assertEqual(m.invoicing_details.channel, 'I')
+        self.assertEqual(m.billing_contact.email, 'laskut@example.com')
+        self.assertEqual(m.billing_contact.sms, '0401234567')
+
+    def test_business_id_is_required(self):
+        self.post_data['organization_registration_number'] = ''
+        response = self.client.post(self.FORM, self.post_data)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('organization_registration_number', response.context['form'].errors)
+
+    def test_does_not_mix_with_the_organization_member_form(self):
+        self.client.post(self.FORM, self.post_data)
+        self.assertRedirects(self.client.get('/membership/application/organization/review/'),
+                             '/membership/application/organization/')
+
+    def test_approval_and_bill(self):
+        m = self.apply()
+        user = User.objects.get(id=1)
+        mail.outbox = []
+        m.preapprove(user)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertNotIn('Pyydetyt jäsenpalvelut', mail.outbox[0].body)
+        m.approve(user)
+        makebills()
+        bill = Bill.objects.get(billingcycle__membership=m)
+        text = bill.render_as_text()
+        self.assertNotIn('c/o', text)
+        self.assertIn('Esimerkki Oy', text)
+        self.assertIn('Kannatusjäsen', text)
+
+
+class SupportingPersonApplicationTest(TestCase):
+    fixtures = ['membership_fees.json', 'test_user.json']
+
+    FORM = '/membership/application/supporting/person/'
+    REVIEW = FORM + 'review/'
+    SAVE = FORM + 'save/'
+    SUCCESS = FORM + 'success/'
+
+    def setUp(self):
+        self.post_data = {
+            "first_name": "Yrjö",
+            "given_names": "Yrjö Kapsi",
+            "last_name": "Äikäs",
+            "municipality": "Vaasa",
+            "nationality": "Suomi",
+            "street_address": "Vasagatan 9",
+            "postal_code": "65100",
+            "post_office": "VAASA",
+            "country": "Suomi",
+            "email": "yrjo@example.com",
+        }
+
+    def apply(self, **changes):
+        self.post_data.update(changes)
+        self.assertRedirects(self.client.post(self.FORM, self.post_data), self.REVIEW)
+        self.assertEqual(Membership.objects.count(), 0)
+        self.assertContains(self.client.get(self.REVIEW), 'Vasagatan 9<br>65100 VAASA')
+        self.assertRedirects(self.client.post(self.SAVE), self.SUCCESS)
+        return Membership.objects.get()
+
+    def test_form_asks_only_what_is_needed(self):
+        response = self.client.get(self.FORM)
+        self.assertEqual(response.status_code, 200)
+        for name in ['birth_year', 'unix_login', 'phone', 'homepage', 'email_forward', 'poll',
+                     'organization_registration_number', 'einvoice_address']:
+            self.assertNotContains(response, 'name="%s"' % name)
+
+    def test_application(self):
+        m = self.apply()
+        self.assertEqual((m.type, m.status), ('S', 'N'))
+        self.assertIsNone(m.organization)
+        self.assertEqual((m.person.first_name, m.person.last_name), ('Yrjö', 'Äikäs'))
+        self.assertEqual((m.municipality, m.nationality), ('Vaasa', 'Suomi'))
+        self.assertIsNone(m.birth_year)
+        self.assertEqual((m.person.sms, m.person.phone), ('', ''))
+        self.assertFalse(InvoicingDetails.objects.exists())
+        self.assertEqual(Alias.objects.count(), 0)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn('Äikäs', mail.outbox[0].body)
+
+    def test_mobile_number_is_optional_and_saved(self):
+        m = self.apply(sms='040 123 4567')
+        self.assertEqual((m.person.sms, m.person.phone), ('0401234567', '0401234567'))
+
+    def test_validation(self):
+        self.post_data['postal_code'] = '6510'
+        response = self.client.post(self.FORM, self.post_data)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('postal_code', response.context['form'].errors)
+
+    def test_approval_and_bill(self):
+        m = self.apply()
+        user = User.objects.get(id=1)
+        m.preapprove(user)
+        m.approve(user)
+        makebills()
+        text = Bill.objects.get(billingcycle__membership=m).render_as_text()
+        self.assertIn('Äikäs', text)
+        self.assertIn('Kannatusjäsen', text)
+
+
+class SupportingMemberModelTest(TestCase):
+    fixtures = ['membership_fees.json', 'test_user.json']
+
+    def test_supporting_member_is_a_person_or_an_organization(self):
+        person = create_dummy_member('N', type='S')
+        self.assertIsNotNone(person.person)
+        organization = create_dummy_member('N', type='O')
+        organization.type = 'S'
+        organization.save()
+        self.assertIsNotNone(organization.organization)
+
+    def test_other_types_keep_their_contact_kind(self):
+        organization = create_dummy_member('N', type='O')
+        organization.type = 'P'
+        self.assertRaises(ValidationError, organization.save)
+        person = create_dummy_member('N')
+        person.type = 'O'
+        self.assertRaises(ValidationError, person.save)
+
+    def test_membership_type_page_links(self):
+        response = self.client.get('/membership/application/')
+        self.assertContains(response, '/membership/application/supporting/person/')
+        self.assertContains(response, '/membership/application/supporting/organization/')
+
+    def test_edit_page_shows_birth_year_for_a_supporting_person(self):
+        self.client.login(username='admin', password='dhtn')
+        person = create_dummy_member('N', type='S')
+        response = self.client.get(reverse('membership_edit', args=[person.id]))
+        self.assertNotContains(response, 'type="hidden" name="birth_year"')
+        organization = create_dummy_member('N', type='O')
+        organization.type = 'S'
+        organization.save()
+        response = self.client.get(reverse('membership_edit', args=[organization.id]))
+        self.assertContains(response, 'type="hidden" name="birth_year"')
 
 
 class PersonApplicationMemberListTest(TestCase):

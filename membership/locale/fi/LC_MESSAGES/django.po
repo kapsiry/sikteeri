@@ -1458,6 +1458,30 @@ msgstr "Täytä koko osoite tai jätä se tyhjäksi."
 msgid "Application received. A confirmation is sent to the e-mail address given in the application."
 msgstr "Hakemus vastaanotettu. Vahvistus lähetetään hakemuksessa annettuun sähköpostiosoitteeseen."
 
+msgid "Supporting member application"
+msgstr "Kannatusjäsenen hakemus"
+
+msgid "Supporting member's application form for organizations"
+msgstr "Kannatusjäsenen hakemuslomake yhteisöille ja yrityksille"
+
+msgid "Supporting member's application form for persons"
+msgstr "Kannatusjäsenen hakemuslomake yksityishenkilöille"
+
+msgid "This is the supporting membership application form for associations, companies and other organizations. A supporting member supports the association and gets no user account or services."
+msgstr "Tämä on yhdistyksille, yrityksille ja muille yhteisöille tarkoitettu kannatusjäsenen hakemuslomake. Kannatusjäsen tukee yhdistyksen toimintaa eikä saa käyttäjätunnusta tai palveluita."
+
+msgid "This is the supporting membership application form for private persons. A supporting member supports the association and gets no user account or services."
+msgstr "Tämä on yksityishenkilöille tarkoitettu kannatusjäsenen hakemuslomake. Kannatusjäsen tukee yhdistyksen toimintaa eikä saa käyttäjätunnusta tai palveluita."
+
+msgid "Optional. Used for reminders of unpaid bills."
+msgstr "Vapaaehtoinen. Numeroon lähetetään mahdolliset maksumuistutukset."
+
+msgid "Personal details"
+msgstr "Henkilötiedot"
+
+msgid "Bills and reminders are sent here."
+msgstr "Laskut ja muistutukset lähetetään tähän osoitteeseen."
+
 msgid "This is the membership application form for non-profit organizations with legal capacity, such as registered associations. A company can apply for supporting membership."
 msgstr "Tämä on voittoa tavoittelemattomille oikeuskelpoisille yhteisöille, kuten rekisteröidyille yhdistyksille, tarkoitettu jäsenhakemuslomake. Yritys voi hakea kannatusjäseneksi."
 
