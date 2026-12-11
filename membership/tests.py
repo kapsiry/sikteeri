@@ -5,7 +5,7 @@ import calendar
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-from io import StringIO
+from io import StringIO, BytesIO
 
 import os
 import os.path
@@ -1588,6 +1588,162 @@ class InvoicingDetailsTest(TestCase):
         self.assertEqual(info['contacts']['organization']['street_address'], '1234567890<br />PL &lt;123&gt;')
         json.dumps(info)
 
+    def test_example_bill_pdf(self):
+        url = reverse('bill_preview_pdf', args=[self.m.id])
+        self.assertEqual(self.client.get(url).status_code, 302, "Login required")
+        self.client.login(username='admin', password='dhtn')
+        before = (BillingCycle.objects.count(), Bill.objects.count(), len(mail.outbox))
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'application/pdf')
+        self.assertTrue(response.content.startswith(b'%PDF'))
+        self.assertEqual((BillingCycle.objects.count(), Bill.objects.count(), len(mail.outbox)), before,
+                         "The example bill must not create or send anything")
+        self.assertContains(self.client.get(self.url), url)
+
+    def test_example_bill_link_only_where_billing_is_edited(self):
+        url = reverse('bill_preview_pdf', args=[self.m.id])
+        tech = Contact.objects.create(last_name='Tekniikka', email='t@example.com')
+        self.m.tech_contact = tech
+        self.m.save()
+        self.client.login(username='admin', password='dhtn')
+        own = self.m.organization
+
+        def shown(page):
+            return url in self.client.get(page).content.decode('utf-8')
+
+        self.assertFalse(shown(reverse('membership_edit', args=[self.m.id])), "Not on the member page")
+        self.assertTrue(shown(self.url), "On the invoicing details page")
+        self.assertTrue(shown(reverse('contact_edit', args=[own.id])), "Bills use the member's own contact")
+        self.assertFalse(shown(reverse('contact_edit', args=[tech.id])), "Not for the technical contact")
+
+        billing = Contact.objects.create(organization_name='Laskutus Oy', email='laskut@example.com')
+        self.m.billing_contact = billing
+        self.m.save()
+        self.assertTrue(shown(reverse('contact_edit', args=[billing.id])), "For the billing contact")
+        self.assertTrue(shown(reverse('contact_edit', args=[own.id])),
+                        "Still for the own contact: the bill takes its address from there")
+        billing.street_address, billing.postal_code, billing.post_office = 'PL 1', '00021', 'LASKUTUS'
+        billing.save()
+        self.assertFalse(shown(reverse('contact_edit', args=[own.id])),
+                         "The billing contact has its own address, so the own contact no longer affects bills")
+
+    def test_example_bill_pdf_for_person_with_two_address_lines(self):
+        m = create_dummy_member('N')
+        c = m.person
+        c.street_address = '1234567890\nPL 123'
+        c.save()
+        self.client.login(username='admin', password='dhtn')
+        response = self.client.get(reverse('bill_preview_pdf', args=[m.id]))
+        self.assertTrue(response.content.startswith(b'%PDF'))
+
+    def test_pdf_bar_code_has_the_bills_own_due_date(self):
+        """The bar code and the text must agree, also when the PDF is made later"""
+        from membership.billing import pdf
+        m = create_dummy_member('N')
+        m.preapprove(self.user)
+        m.approve(self.user)
+        makebills()
+        bill = Bill.objects.get(billingcycle__membership=m)
+        bill.due_date = datetime(2031, 5, 17)
+        bill.save()
+        p = pdf.PDFInvoice(BytesIO())
+        p.createData(cycle=bill.billingcycle, bill=bill)
+        self.assertEqual(p.data['due_date'], '17.05.2031')
+        self.assertEqual(p.data['barcode_due_date'], datetime(2031, 5, 17))
+        code = str(reference_numbers.barcode_4(settings.IBAN_ACCOUNT_NUMBER, p.data['reference_number'],
+                                               p.data['barcode_due_date'], p.data['sum']))
+        self.assertEqual(len(code), 54)
+        self.assertTrue(code.endswith('310517'))
+        self.assertTrue(bill.generate_pdf().startswith(b'%PDF'))
+
+    def test_pdf_states_why_there_is_no_vat(self):
+        from membership.billing import pdf
+        self.assertEqual(settings.BILL_VAT_EXEMPTION_NOTE, 'Yleishyödyllisen yhdistyksen toiminta, AVL 4 §')
+        drawn = []
+
+        class Recorder(pdf.PDFInvoice):
+            def drawString(self, x, y, line, **kwargs):
+                drawn.append(line)
+                super(Recorder, self).drawString(x, y, line, **kwargs)
+
+        cycle = BillingCycle(membership=self.m, start=datetime.now())
+        cycle.save()
+        Recorder(BytesIO()).addCycle(cycle)
+        for text in ('Tuotenimike', 'Yksikköhinta', 'Yhteensä euroa', 'Arvonlisäveroton hinta yhteensä',
+                     'Arvonlisävero yhteensä', '<b>Lasku yhteensä euroa</b>', 'Viitenumero',
+                     '<b>ALV-erittely</b>', 'Veroton hinta', 'Vero',
+                     'Verottomuuden peruste: Yleishyödyllisen yhdistyksen toiminta, AVL 4 §'):
+            self.assertIn(text, drawn)
+        del drawn[:]
+        with self.settings(BILL_VAT_EXEMPTION_NOTE=''):
+            Recorder(BytesIO()).addCycle(cycle)
+        self.assertIn('<b>ALV-erittely</b>', drawn, "The breakdown stays, only the reason is left out")
+        self.assertFalse([line for line in drawn if line.startswith('Verottomuuden peruste')])
+
+    def test_pdf_embeds_every_font(self):
+        """Print services refuse files that rely on fonts which are not embedded"""
+        m = create_dummy_member('N')
+        m.preapprove(self.user)
+        m.approve(self.user)
+        makebills()
+        content = Bill.objects.get(billingcycle__membership=m).generate_pdf()
+        self.assertNotIn(b'/BaseFont /Helvetica', content)
+        self.assertIn(b'LiberationSans', content)
+
+    def test_pdf_print_layouts(self):
+        """Both window envelope layouts render, and an unknown one is an error"""
+        from membership.billing import pdf
+        m = create_dummy_member('N')
+        c = m.person
+        c.street_address = 'c/o Taloushallinto\n1234567890\nPL 123'
+        c.save()
+        self.client.login(username='admin', password='dhtn')
+        url = reverse('bill_preview_pdf', args=[m.id])
+        self.assertEqual(settings.PDF_PRINT_LAYOUT, 'ipost')
+        for layout in pdf.PRINT_LAYOUTS:
+            with self.settings(PDF_PRINT_LAYOUT=layout):
+                self.assertTrue(self.client.get(url).content.startswith(b'%PDF'), layout)
+        with self.settings(PDF_PRINT_LAYOUT='nonexistent'):
+            self.assertRaises(KeyError, pdf.get_print_layout)
+
+    def test_pdf_address_lines(self):
+        """Name lines and the country line follow Posti's addressing instructions"""
+        from membership.billing import pdf
+
+        def data(membership):
+            cycle = BillingCycle(membership=membership, start=datetime.now())
+            cycle.save()
+            p = pdf.PDFInvoice(BytesIO())
+            p.createData(cycle=cycle)
+            return p.data
+
+        person = create_dummy_member('N')
+        self.assertEqual(data(person)['name'], person.name())
+        payer = Contact(first_name='Pekka', last_name='Maksaja', street_address='Maksutie 2',
+                        postal_code='00100', post_office='Helsinki', country='suomi')
+        payer.save()
+        person.billing_contact = payer
+        person.save()
+        d = data(person)
+        self.assertEqual(d['name'].splitlines(), [person.name(), 'c/o Pekka Maksaja'])
+        self.assertEqual((d['address'], d['postal_office'], d['country']), ('Maksutie 2', 'HELSINKI', ''))
+
+        accountant = Contact(organization_name='Tilitoimisto Oy', first_name='Tiina', last_name='Tili',
+                             email='t@example.com')
+        accountant.save()
+        self.m.billing_contact = accountant
+        self.m.save()
+        d = data(self.m)
+        self.assertEqual(d['name'].splitlines(), [self.m.name(), 'Tilitoimisto Oy', 'Tiina Tili'],
+                         "No c/o with organizations")
+        self.assertEqual(d['address'], self.m.organization.street_address)
+
+        abroad = self.m.organization
+        abroad.country = 'Sverige'
+        abroad.save()
+        self.assertEqual(data(Membership.objects.get(pk=self.m.pk))['country'], 'SVERIGE')
+
     def test_text_bill_postal_line(self):
         m = create_dummy_member('N')
         m.preapprove(self.user)
@@ -1598,6 +1754,38 @@ class InvoicingDetailsTest(TestCase):
         makebills()
         text = Bill.objects.get(billingcycle__membership=m).render_as_text()
         self.assertIn('\n90100 OULU ', text)
+
+    def test_qr_code_contents_follow_the_guide(self):
+        """Guidelines for the QR code in the Credit Transfer Forms, example 9.1"""
+        payload = reference_numbers.epc_qr_payload('OKOYFIHH', 'Asiakas T. Meikäläinen', 'FI79 4405 2020 0360 82',
+                                                   Decimal('158.24'), 'RF07663321328510', datetime(2014, 1, 22))
+        self.assertEqual(payload.split('\n'),
+                         ['BCD', '001', '1', 'SCT', 'OKOYFIHH', 'Asiakas T. Meikäläinen', 'FI7944052020036082',
+                          'EUR158.24', '', 'RF07663321328510', '', 'ReqdExctnDt/2014-01-22'])
+        without_date = reference_numbers.epc_qr_payload('OKOYFIHH', 'x' * 80, 'FI7944052020036082',
+                                                        Decimal('40'), '10 26012')
+        lines = without_date.split('\n')
+        self.assertEqual((len(lines), lines[5], lines[7], lines[9]), (11, 'x' * 70, 'EUR40.00', '1026012'))
+        self.assertLessEqual(len(without_date.encode('utf-8')), 331)
+
+        from membership.billing import pdf
+        rows = pdf.qr_modules(payload)
+        self.assertTrue(21 <= len(rows) <= 69, "At most QR version 13, as the guide requires")
+        self.assertTrue(all(len(row) == len(rows) for row in rows))
+        # the three finder patterns: a dark corner square at top left, top right and bottom left
+        self.assertTrue(rows[0][0] and rows[0][-1] and rows[-1][0])
+        self.assertFalse(rows[-1][-1] and rows[-2][-2] and rows[-3][-3] and rows[-4][-4])
+
+    def test_bank_bar_code_matches_the_guides_test_invoices(self):
+        """Bank Bar Code Guide 5.3, section 13.1"""
+        cases = [('FI7944052020036082', '86851 62596 19897', datetime(2010, 6, 12), Decimal('4883.15'),
+                  '479440520200360820048831500000000868516259619897100612'),
+                 ('FI1680001400050267', '78 77767 96566 28687', None, Decimal('935.85'),
+                  '416800014000502670009358500000078777679656628687000000'),
+                 ('FI9239390001003391', '13 57914', datetime(2099, 12, 24), Decimal('0.02'),
+                  '492393900010033910000000200000000000000001357914991224')]
+        for iban, reference, due, amount, expected in cases:
+            self.assertEqual(str(reference_numbers.barcode_4(iban, reference, due, amount)), expected)
 
     def test_bills_have_no_note_for_supporting_members(self):
         m = create_dummy_member('N', type='S')
@@ -1715,6 +1903,51 @@ class StreetAddressTest(TestCase):
         self.assertEqual(m.person, own)
         self.assertEqual(self.client.post(url).status_code, 302, "Nothing left to remove is not an error")
         self.assertEqual(self.client.get('/membership/contacts/remove/person/%d/' % m.id).status_code, 404)
+
+    def test_pdf_text_is_folded_to_the_width(self):
+        from io import BytesIO
+        from membership.billing import pdf
+        template = pdf.PDFReminder(BytesIO())
+        name = 'Pohjois-Pohjanmaan Radioamatöörien ja Tietoliikenneharrastajien Yhdistys ry'
+        lines = template.wrap(name, 10, 7.1, bold=True)
+        self.assertEqual(' '.join(lines), name)
+        self.assertGreater(len(lines), 1)
+        for line in lines:
+            self.assertLessEqual(template.text_width(line, 10, bold=True), 7.1)
+        self.assertEqual(template.wrap('Aino Virta', 10, 7.1), ['Aino Virta'])
+        cut = template.wrap('X' * 80, 10, 7.1)
+        self.assertEqual(''.join(cut), 'X' * 80, "A word too long alone is cut, nothing is lost")
+        self.assertTrue(all(template.text_width(part, 10) <= 7.1 for part in cut))
+
+    def test_reminder_pdf_with_long_texts_and_a_payment(self):
+        from io import BytesIO
+        from membership.billing.pdf_utils import create_reminder_pdf
+        m = create_dummy_member('N', type='O')
+        m.organization.organization_name = 'Pohjois-Pohjanmaan Radioamatöörien ja Tietoliikenneharrastajien Yhdistys ry'
+        m.organization.street_address = 'Kerhotalo\nTeknologiantie 1\nPL 300'
+        m.organization.save()
+        m.billing_contact = Contact.objects.create(organization_name='Tilitoimisto Järvenpää & Kumppanit Oy',
+                                                   email='ostolaskut@example.com')
+        m.save()
+        InvoicingDetails.objects.create(
+            membership=m, buyer_reference='OSTAJANVIITE-2026-0123456789-ABCDEF',
+            contact_person='Taloudenhoitaja Anna-Kaarina Lehtimäki-Rautavaara, puh. 040 123 4567')
+        cycle = BillingCycle.objects.create(membership=m, start=datetime.now() - timedelta(days=90))
+        Bill.objects.create(billingcycle=cycle)
+        Payment.objects.create(billingcycle=cycle, amount=15, payment_day=datetime.now(),
+                               transaction_id='long-texts-1')
+        for layout in ('ipost', 'postita'):
+            with self.settings(PDF_PRINT_LAYOUT=layout):
+                output = BytesIO()
+                create_reminder_pdf([cycle], output, payments=Payment)
+                self.assertTrue(output.getvalue().startswith(b'%PDF'))
+
+    def test_empty_billing_contact_adds_no_line_to_bills(self):
+        from membership.billing import pdf
+        m = create_dummy_member('N')
+        m.billing_contact = Contact.objects.create()
+        m.save()
+        self.assertEqual(pdf.recipient_name_lines(m), [m.name()])
 
     def test_text_bill_with_two_address_lines(self):
         m = create_dummy_member('N')

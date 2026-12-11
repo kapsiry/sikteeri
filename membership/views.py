@@ -32,6 +32,7 @@ from membership.utils import log_change, serializable_membership_info, admtool_m
 from membership.public_memberlist import public_memberlist_data
 from membership.unpaid_members import unpaid_members_data, members_to_lock
 from membership.billing.payments import process_op_csv, process_procountor_csv
+from membership.billing.pdf_utils import get_bill_preview_pdf
 from membership.models import Contact, Membership, MEMBER_TYPES_DICT, Bill, BillingCycle, Payment, \
     MembershipAlreadyStatus, MembershipOperationError, STATUS_DIS_REQUESTED, InvoicingDetails, \
     INVOICING_CHANNEL_EMAIL, INVOICING_CHANNEL_EINVOICE
@@ -463,8 +464,16 @@ def contact_edit(request, id, template_name='membership/entity_edit.html'):
     else:
         form = ContactForm(instance=contact)
     logentries = bake_log_entries(contact.logs.all())
+    # The example bill is offered when this is the contact the member's bills use
+    memberid = contact.find_memberid()
+    bill_preview_member = None
+    if memberid is not None:
+        member = Membership.objects.get(id=memberid)
+        if contact in (member.get_billing_contact(), member.billing_address_contact()):
+            bill_preview_member = member
     return render(request, template_name, {'form': form, 'contact': contact,
-                  'logentries': logentries, 'memberid': contact.find_memberid()})
+                  'logentries': logentries, 'memberid': memberid,
+                  'bill_preview_member': bill_preview_member})
 
 
 @permission_required('membership.read_members')
@@ -501,6 +510,21 @@ def invoicing_details_edit(request, id, template_name='membership/invoicing_deta
         # Shown beside the fields every time the page is opened, not only right after saving
         'warnings': [] if is_new else InvoicingDetails.objects.get(pk=details.pk).warnings(),
     })
+
+
+@permission_required('membership.read_members')
+def bill_preview_pdf(request, id):
+    """An example bill as PDF, as it would look with the member's details now.
+    Nothing is saved or sent."""
+    membership = get_object_or_404(Membership, id=id)
+    try:
+        content = get_bill_preview_pdf(membership)
+    except Exception:
+        logger.exception("Failed to generate a preview bill for member %s" % membership.id)
+        return HttpResponseServerError("Failed to generate pdf", content_type='text/plain')
+    response = HttpResponse(content, content_type='application/pdf')
+    response['Content-Disposition'] = 'inline; filename=bill_preview_%s.pdf' % membership.id
+    return response
 
 
 @permission_required('membership.manage_bills')

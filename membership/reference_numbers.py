@@ -173,3 +173,26 @@ def canonize_duedate(duedate):
             return duedate.strftime('%y%m%d')
         except AttributeError:
             raise DueDateFormatException("Invalid type for canonize_duedate")
+
+
+def epc_qr_payload(bic, name, iban, euros, reference, due_date=None):
+    """Contents of the QR code of a credit transfer form.
+
+    Finance Finland: Guidelines for the QR code in the Credit Transfer
+    Forms, which follows the European Payments Council's QR code for a SEPA
+    credit transfer. Lines: service tag, version, character set (1 is
+    UTF-8), identification, BIC, name, IBAN, amount, purpose, reference,
+    free text, and the due date for the payer.
+    """
+    lines = ['BCD', '001', '1', 'SCT',
+             bic.replace(' ', ''),
+             name[:70],
+             iban.replace(' ', ''),
+             'EUR%.2f' % euros,
+             '',
+             str(reference).replace(' ', ''),
+             '']
+    if due_date is not None:
+        lines.append('ReqdExctnDt/%s' % due_date.strftime('%Y-%m-%d'))
+    return '\n'.join(lines)
+

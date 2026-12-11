@@ -50,6 +50,8 @@ urlpatterns = [
             name='contact_remove'),
     re_path(r'memberships/invoicing/(\d+)/$', membership.views.invoicing_details_edit,
             name='invoicing_details_edit'),
+    re_path(r'memberships/invoicing/(\d+)/preview\.pdf$', membership.views.bill_preview_pdf,
+            name='bill_preview_pdf'),
 
     re_path(r'memberships/edit/(\d+)/$', membership.views.membership_edit, name='membership_edit'),
     re_path(r'memberships/duplicates/(\d+)/$', membership.views.membership_duplicates, name='membership_duplicates'),

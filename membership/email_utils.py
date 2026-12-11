@@ -4,7 +4,7 @@
 from django.conf import settings
 from django.utils.translation import gettext_lazy as _
 from django.core import mail
-from django.core.mail import EmailMessage
+from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.template.loader import render_to_string
 
 import logging
@@ -66,20 +66,12 @@ def bill_sender(sender, instance=None, **kwargs):
     else:
         attachments = []
 
-    if settings.BILLING_CC_EMAIL is not None:
-        email = EmailMessage(instance.bill_subject(),
-                             instance.render_as_text(),
-                             settings.BILLING_FROM_EMAIL,
-                             to,
-                             [settings.BILLING_CC_EMAIL],
-                             attachments=attachments,
-                             headers={'CC': settings.BILLING_CC_EMAIL})
-    else:
-        email = EmailMessage(instance.bill_subject(),
-                             instance.render_as_text(),
-                             settings.BILLING_FROM_EMAIL,
-                             to,
-                             attachments=attachments)
+    copies, headers = billing_copies()
+    email = EmailMultiAlternatives(instance.bill_subject(), instance.render_as_text(),
+                                   settings.BILLING_FROM_EMAIL, to, copies, attachments=attachments,
+                                   headers=headers)
+    if settings.BILL_HTML_EMAIL:
+        email.attach_alternative(instance.render_as_html(), 'text/html')
     connection = mail.get_connection()
     connection.send_messages([email])
     logger.info('A bill sent as email to %s: %s' % (",".join(to),
