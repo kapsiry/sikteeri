@@ -2,7 +2,7 @@
 
 import csv
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime
 from io import StringIO
 from decimal import Decimal
 
@@ -26,6 +26,22 @@ def finnish_timeformat(t):
 ft = finnish_timeformat
 
 
+def csv_text(value, address_part=False):
+    """Make free text safe for the Procountor CSV.
+
+    The file has no quoting, so a field can't contain the field separator,
+    a double quote or a line break. A line break becomes ", " so a street
+    address of several lines stays readable on one line. Parts of the
+    billing address are joined with backslashes, so they can't contain one.
+    """
+    lines = [' '.join(line.split()) for line in str(value or '').splitlines()]
+    text = ', '.join(line for line in lines if line)
+    text = text.replace(';', ',').replace('"', "'")
+    if address_part:
+        text = text.replace('\\', '/')
+    return text
+
+
 # noinspection SpellCheckingInspection
 def _bill_to_rows(bill, cancel=False):
     """Map bills to Procountor CSV format
@@ -41,12 +57,12 @@ def _bill_to_rows(bill, cancel=False):
 
     if c.membership.get_billing_contact():
         billing_address = '%s\\%s\\%s\\%s\\%s' % (
-            c.membership.name(),
-            c.membership.get_billing_contact().street_address,
-            c.membership.get_billing_contact().postal_code,
-            c.membership.get_billing_contact().post_office,
+            csv_text(c.membership.name(), address_part=True),
+            csv_text(c.membership.billing_address_contact().street_address, address_part=True),
+            csv_text(c.membership.billing_address_contact().postal_code, address_part=True),
+            csv_text(c.membership.billing_address_contact().post_office, address_part=True),
             'FI')
-        billing_email = c.membership.get_billing_contact().email
+        billing_email = csv_text(c.membership.get_billing_contact().email)
     else:
         billing_email = ""
         billing_address = ""
@@ -63,7 +79,7 @@ def _bill_to_rows(bill, cancel=False):
         settings.IBAN_ACCOUNT_NUMBER,  # pankkitili
         '',  # Y-tunnus/HETU/ALV-tunnus
         'tilisiirto',  # Maksutapa
-        c.membership.name(),  # Liikekumppanin nimi
+        csv_text(c.membership.name()),  # Liikekumppanin nimi
         '',  # Toimitustapa
         '0',  # Laskun alennus %
         't',  # Sis. alv koodi
@@ -71,7 +87,7 @@ def _bill_to_rows(bill, cancel=False):
         '0.0',  # Viivästyskorko %
         ft(bill.created),  # Laskun päivä
         ft(bill.created),  # Toimituspäivämäärä
-        ft(bill.created + timedelta(days=settings.BILL_DAYS_TO_DUE)),  # Eräpäivämäärä
+        ft(bill.due_date),  # Eräpäivämäärä
         '',  # Liikekumppanin osoite
         billing_address,  # Laskutusosoite
         '',  # Toimitusosoite

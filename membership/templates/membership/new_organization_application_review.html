@@ -2,26 +2,34 @@
 {% load i18n %}
 
 {% block content %}
-<h2>{% trans "Application review" %}</h2>
-<p>Osa 5/5.</p>
-<form method="POST" action="{% url "organization_application_save" %}">{% csrf_token %}
-<div id="new_application">
-  {% for form in forms %}
-    <h3>{{ form.name }}</h3>
-    {{ form.as_p }}
-  {% endfor %}
-    <h3>{% trans "Services" %}</h3>
-    <ul>
-      <li>Käyttäjätunnus {{ services.unix_login }}</li>
-      {% if services.mysql_database %}<li>MySQL-tietokanta {{ services.mysql_database }}</li>{% endif %}
-      {% if services.postgresql_database %}<li>PostgreSQL-tietokanta {{ services.postgresql_database }}</li>{% endif %}
-      {% if services.login_vhost %}<li>{{ services.login_vhost }}.kapsi.fi-kotisivut</li>{% endif %}
-    </ul>
-  <p>
-    <label for="submit_button"></label>
-    <input id="submit_button" type="submit" value="{% trans "Send application" %}" />
+<div class="review">
+  <h2>{% trans "Application review" %}</h2>
+  <p class="review-lead">
+    {% trans "Check the details. The application is sent only when you press the button at the end of the page." %}
   </p>
-</div>
-</form>
+  {% for warning in warnings %}
+  <p class="review-warning" role="alert">{{ warning }}</p>
+  {% endfor %}
 
+  {% for section in sections %}
+  <section class="review-card" aria-labelledby="review-{{ section.key }}">
+    <header>
+      <h3 id="review-{{ section.key }}">{{ section.title }}</h3>
+    </header>
+    <dl>
+      {% for row in section.rows %}
+      <div class="review-row">
+        <dt>{{ row.label }}</dt>
+        <dd>{{ row.value|linebreaksbr }}</dd>
+      </div>
+      {% endfor %}
+    </dl>
+  </section>
+  {% endfor %}
+
+  <form method="POST" action="{% url save_url_name %}" class="review-actions">{% csrf_token %}
+    <input id="submit_button" type="submit" value="{% trans "Send application" %}" />
+    <a href="{% url form_url_name %}">{% trans "Go back to change the details" %}</a>
+  </form>
+</div>
 {% endblock %}

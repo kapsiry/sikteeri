@@ -1,0 +1,16 @@
+{% load i18n %}
+{% comment %}
+  Links for checking an organization in public registers: YTJ for the
+  business ID and the name, Tieke's register for e-invoice addresses.
+  rel="noreferrer" keeps the address of the member's page from the other site.
+{% endcomment %}
+<div class="lookup_links">
+{% if membership.organization_registration_number %}
+  <span class="lookup_group">{% trans "Search by business ID" %}:
+    <a rel="noreferrer noopener" target="_blank" href="https://tietopalvelu.ytj.fi/?id={{ membership.organization_registration_number|urlencode:"" }}&amp;isCompanyValid=true&amp;isCompanyTerminated=true">YTJ</a>,
+    <a rel="noreferrer noopener" target="_blank" href="https://verkkolaskuosoite.fi/client/#/?searchText={{ membership.organization_registration_number|urlencode:"" }}">Tieke</a></span>
+{% endif %}
+  <span class="lookup_group">{% trans "Search by name" %}:
+    <a rel="noreferrer noopener" target="_blank" href="https://tietopalvelu.ytj.fi/?companyName={{ membership.organization.organization_name|urlencode:"" }}&amp;isCompanyValid=true&amp;isCompanyTerminated=true">YTJ</a>,
+    <a rel="noreferrer noopener" target="_blank" href="https://verkkolaskuosoite.fi/client/#/?searchText={{ membership.organization.organization_name|urlencode:"" }}">Tieke</a></span>
+</div>

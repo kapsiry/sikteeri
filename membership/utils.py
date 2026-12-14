@@ -145,8 +145,27 @@ def serializable_membership_info(membership):
                        'post_office', 'country', 'phone', 'sms', 'email',
                        'homepage']:
             c_attr_val = escape(getattr(attr_val, c_attr, ''))
+            if c_attr == 'street_address':
+                # May have several lines; the list page shows the value as HTML
+                c_attr_val = c_attr_val.replace('\n', '<br />')
             contact_json_obj[c_attr] = c_attr_val
             contacts_json_obj[attr] = contact_json_obj
+
+    # Invoicing. A member without invoicing details is invoiced by email.
+    from membership.models import InvoicingDetails, INVOICING_CHANNEL_EMAIL
+    invoicing_json_obj = {}
+    json_obj['invoicing'] = invoicing_json_obj
+    details = InvoicingDetails.objects.filter(membership=membership).first()
+    if details is None:
+        details = InvoicingDetails(membership=membership, channel=INVOICING_CHANNEL_EMAIL)
+    invoicing_json_obj['channel'] = escape(details.get_channel_display())
+    billing_contact = membership.get_billing_contact()
+    invoicing_json_obj['billing_email'] = escape(billing_contact.email) if billing_contact else ''
+    for attr in ['einvoice_address', 'einvoice_operator', 'buyer_reference', 'order_number',
+                 'accounting_reference', 'agreement_number', 'contact_person']:
+        invoicing_json_obj[attr] = escape(getattr(details, attr))
+    invoicing_json_obj['payment_term_days'] = str(details.payment_term_days or '')
+    invoicing_json_obj['einvoice_only'] = str(_('Yes')) if details.einvoice_only else ''
 
     # Events (comments + log entries)
     comment_list = []

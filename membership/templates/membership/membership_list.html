@@ -29,7 +29,11 @@
     <li class="list_item approvable" id="{{ member.id }}">
   {% else %}
   {% if member.status == "S" %}
+    {% if member.dissociation_pending %}
+      <li class="list_item dissociation_pending" id="{{ member.id }}">
+    {% else %}
       <li class="list_item disassociatable" id="{{ member.id }}">
+    {% endif %}
   {% else %}
     <li class="list_item" id="{{ member.id }}">
   {% endif %}
@@ -55,6 +59,9 @@
 		{% endif %}
 		{% endif %}
 	{% endif %}
+    {% if member.dissociation_pending %}
+      <span class="dissociation_pending_until">{% trans "Requests dissociation on" %} {{ member.dissociation_pending_until|date:"j.n.Y" }}</span>
+    {% endif %}
     </li>
 
 {% empty %}

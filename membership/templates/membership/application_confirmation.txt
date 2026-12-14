@@ -1,4 +1,4 @@
-Hei!
+{% load address %}Hei!
 
 Tämä viesti liittyy Kapsi Internet-käyttäjät ry:n jäsenhakemukseen
 numero {{ membership.id }}. Mikäli et ole itse lähettänyt
@@ -19,7 +19,7 @@ Tarkista hakemuksen tiedot:
   Sukunimi:      {{ membership.person.last_name }}
   Kotipaikka:    {{ membership.municipality }}
   Kansalaisuus:  {{ membership.nationality }}
-  Katuosoite:    {{ membership.person.street_address }}
+  Katuosoite:    {{ membership.person.street_address|address_one_line }}
   Postinumero ja
   -toimipaikka:  {{ membership.person.postal_code }} {{ membership.person.post_office }}
   Maa:           {{ membership.person.country }}
@@ -28,47 +28,36 @@ Tarkista hakemuksen tiedot:
   Sähköposti:    {{ membership.person.email }}
   Kotisivut:     {{ membership.person.homepage }}
 {% endif %}{% if membership.organization %}
-  Yhteisön nimi: {{ membership.organization.organization_name }}
+  Yhteisön nimi: {{ organization.organization_name }}
+  Y-tunnus:      {{ membership.organization_registration_number }}
   Kotipaikka:    {{ membership.municipality }}
-  Kansalaisuus:  {{ membership.nationality }}
-  Katuosoite:    {{ organization.street_address }}
+  Katuosoite:    {{ organization.street_address|address_one_line }}
   Postinumero ja
-  -toimipaikka:  {{ organization.postal_code }} {{ membership.organization.post_office }}
+  -toimipaikka:  {{ organization.postal_code }} {{ organization.post_office }}
   Maa:           {{ organization.country }}
-  Puhelin:       {{ organization.phone }}
-  SMS-numero:    {{ organization.sms }}
   Sähköposti:    {{ organization.email }}
-  Kotisivut:     {{ organization.homepage }}
-{% endif %}{% if billing_contact %}
-  Laskutusyhteystiedot
-  Etunimi:          {{ billing_contact.first_name }}
-  Kaikki etunimet:  {{ billing_contact.given_names }}
-  Sukunimi:         {{ billing_contact.last_name }}
-  Katuosoite:       {{ billing_contact.street_address }}
-  Postinumero ja
-  -toimipaikka:     {{ billing_contact.postal_code }} {{ billing_contact.post_office }}
-  Maa:              {{ billing_contact.country }}
-  Puhelinnumero:    {{ billing_contact.phone }}
-  SMS-numero:       {{ billing_contact.sms }}
-  Sähköpostiosoite: {{ billing_contact.email }}
-  Kotisivu:         {{ billing_contact.homepage }}
-{% endif %}{% if tech_contact %}
-  Tekniset yhteystiedot
-  Etunimi:          {{ tech_contact.first_name }}
-  Kaikki etunimet:  {{ tech_contact.given_names }}
-  Sukunimi:         {{ tech_contact.last_name }}
-  Katuosoite:       {{ tech_contact.street_address }}
-  Postinumero ja
-  -toimipaikka:     {{ tech_contact.postal_code }} {{ tech_contact.post_office }}
-  Maa:              {{ tech_contact.country }}
-  Puhelinnumero:    {{ tech_contact.phone }}
-  SMS-numero:       {{ tech_contact.sms }}
-  Sähköpostiosoite: {{ tech_contact.email }}
-  Kotisivu:         {{ tech_contact.homepage }}
-{% endif %}
-Pyydetyt jäsenpalvelut:
+  Matkapuhelin:  {{ organization.sms }}
+
+  Laskutus
+  Laskutussähköposti: {{ billing_email|default:organization.email }}
+  Laskutuskanava:     {{ invoicing_details.get_channel_display|default:"Sähköpostilasku" }}{% if invoicing_details.einvoice_address %}
+  Verkkolaskuosoite:  {{ invoicing_details.einvoice_address }}
+  Operaattori:        {{ invoicing_details.einvoice_operator }}{% endif %}{% if invoicing_details.buyer_reference %}
+  Ostajan viite:      {{ invoicing_details.buyer_reference }}{% endif %}{% if invoicing_details.order_number %}
+  Tilausnumero:       {{ invoicing_details.order_number }}{% endif %}{% if invoicing_details.accounting_reference %}
+  Tiliöintiviite:     {{ invoicing_details.accounting_reference }}{% endif %}{% if invoicing_details.agreement_number %}
+  Sopimusnumero:      {{ invoicing_details.agreement_number }}{% endif %}{% if invoicing_details.contact_person %}
+  Yhteyshenkilö:      {{ invoicing_details.contact_person }}{% endif %}{% if billing_contact.street_address %}
+  Laskutusosoite:     {{ billing_contact.street_address|address_one_line }}
+                      {{ billing_contact.postal_code }} {{ billing_contact.post_office }}{% endif %}
+{% if tech_contact %}
+  Tekninen yhteystieto
+  Nimi:               {{ tech_contact.name }}
+  Sähköposti:         {{ tech_contact.email }}
+{% endif %}{% endif %}
+{% if services %}Pyydetyt jäsenpalvelut:
 {% for service in services %} - {{ service }}
-{% endfor %}{% if membership.extra_info %}
+{% endfor %}{% endif %}{% if membership.extra_info %}
 Lisätietoja:
 {{ membership.extra_info|safe }}
 {% endif %}

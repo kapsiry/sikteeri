@@ -1,0 +1,17 @@
+Hei {{ member_name }},
+
+Olet pyytänyt {{ requested|date:"j.n.Y" }} eroa Kapsi Internet-käyttäjät ry:n jäsenyydestä
+(jäsennumero {{ membership.id }}) maksetun jäsenkauden päättyessä. Jäsenkautesi
+päättyy {{ last_day|date:"j.n.Y" }}.
+
+Jos haluat edelleen erota, sinun ei tarvitse tehdä mitään. Uutta
+jäsenmaksulaskua ei lähetetä. Ero käsitellään jäsenkauden päätyttyä, ja
+jäsenpalvelusi suljetaan sen jälkeen.
+
+Jos haluat sittenkin jatkaa jäsenenä, ilmoita siitä ennen jäsenkauden
+päättymistä sähköpostilla osoitteeseen {{ billing_email }}
+
+Tämä viesti lähetetään vain kerran.
+
+Terveisin
+Kapsi Internet-käyttäjät ry

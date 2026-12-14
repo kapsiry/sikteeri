@@ -12,7 +12,9 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import translation
 
-from membership.models import BillingCycle, Bill, Payment, Membership
+from membership.billing.payments import attach_early_payments
+from membership.models import (BillingCycle, Bill, Payment, Membership, BillingEmailNotFound,
+                               STATUS_DIS_REQUESTED)
 
 logger = logging.getLogger("membership.makebills")
 
@@ -51,7 +53,14 @@ def create_billingcycle(membership):
             billing_cycle.save()
             bill = Bill(billingcycle=billing_cycle)
             bill.save()
-        bill.send_as_email()
+        early_payments = attach_early_payments(billing_cycle)
+        if early_payments and billing_cycle.is_paid:
+            # Paid before the bill existed, for example by a standing order
+            # with last year's reference number. Don't ask for the money again.
+            logger.info("Bill %s not sent: billing cycle %s of %s was already paid by %s" % (
+                bill.id, repr(billing_cycle), repr(membership), repr(early_payments)))
+        else:
+            bill.send_as_email()
         return billing_cycle
     except Exception as exc:
         logger.critical("%s" % traceback.format_exc())
@@ -89,6 +98,32 @@ def send_reminder(membership):
     return bill
 
 
+def send_dissociation_reminders():
+    """Reminds the members whose dissociation was requested long ago and
+    waits for the end of the paid period, which is now near. Returns the
+    members reminded. One failing message does not stop the others."""
+    reminded = []
+    waiting = Membership.objects.filter(status=STATUS_DIS_REQUESTED, id__gt=0,
+                                        dissociation_pending_until__gt=datetime.now(),
+                                        dissociation_reminder_sent__isnull=True)
+    for member in waiting:
+        if not member.dissociation_reminder_due():
+            continue
+        try:
+            member.send_dissociation_reminder()
+        except BillingEmailNotFound:
+            logger.error("No address to remind %s of the dissociation." % repr(member))
+            continue
+        except Exception:
+            logger.critical("%s" % traceback.format_exc())
+            logger.critical("%s not reminded of the dissociation; tried again on the next run." % repr(member))
+            continue
+        logger.info("Reminded %s of the dissociation on %s." % (
+            repr(member), member.dissociation_pending_until.strftime("%Y-%m-%d")))
+        reminded.append(member)
+    return reminded
+
+
 def makebills():
     logger.info("Running makebills...")
     latest_recorded_payment = Payment.latest_payment_date()
@@ -116,6 +151,7 @@ def makebills():
                 if can_send_reminder(last_due_date, latest_recorded_payment):
                     reminder = send_reminder(member)
                     logger.info("Sent reminder %s to %s." % (repr(reminder), repr(member)))
+    send_dissociation_reminders()
     logger.info("Done running makebills.")
 
 

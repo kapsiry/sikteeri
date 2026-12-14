@@ -21,9 +21,9 @@ Hakemuksen tiedot:
   SMS-numero:    {{ membership.organization.sms }}
   Sähköposti:    {{ membership.organization.email }}
 {% endif %}
-Pyydetyt jäsenpalvelut:
+{% if services %}Pyydetyt jäsenpalvelut:
 {% for service in services %}- {{ service }}
-{% endfor %}
+{% endfor %}{% endif %}
 {% if membership.extra_info %}Lisätietoja:
 {{ membership.extra_info|safe }}
 
