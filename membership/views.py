@@ -19,7 +19,9 @@ from django.forms import ModelChoiceField, CharField, Textarea, HiddenInput, Fil
 from django.forms.models import model_to_dict
 from django.http import HttpResponse, HttpResponseForbidden, HttpResponseServerError
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
+from django.views.decorators.http import require_POST
 from django.views.generic.list import ListView
 from services.models import Alias, Service, ServiceType
 
@@ -467,13 +469,48 @@ def contact_edit(request, id, template_name='membership/entity_edit.html'):
     # The example bill is offered when this is the contact the member's bills use
     memberid = contact.find_memberid()
     bill_preview_member = None
+    paper_address_warning = address_check_url = None
     if memberid is not None:
         member = Membership.objects.get(id=memberid)
         if contact in (member.get_billing_contact(), member.billing_address_contact()):
             bill_preview_member = member
+        if _in_bill_address(contact, member):
+            paper_address_warning = member.paper_address_warning()
+            address_check_url = reverse('contact_address_check', args=[contact.id])
     return render(request, template_name, {'form': form, 'contact': contact,
                   'logentries': logentries, 'memberid': memberid,
-                  'bill_preview_member': bill_preview_member})
+                  'bill_preview_member': bill_preview_member,
+                  'paper_address_warning': paper_address_warning,
+                  'address_check_url': address_check_url})
+
+
+BILL_ADDRESS_CONTACTS = ('person', 'organization', 'billing_contact')
+
+
+def _in_bill_address(contact, member):
+    """Is the contact one whose name or address is printed on the member's bills?"""
+    return contact.id in [getattr(member, name + '_id') for name in BILL_ADDRESS_CONTACTS]
+
+
+@require_POST
+@permission_required('membership.read_members')
+def contact_address_check(request, id):
+    """The warning about an address too long for a paper bill, for the values
+    in the contact form as they are now. Nothing is saved: the page asks
+    this while the address is being typed."""
+    contact = get_object_or_404(Contact, id=id)
+    memberid = contact.find_memberid()
+    warning = None
+    form = ContactForm(request.POST, instance=contact)
+    # Validating the form puts its values to the contact object, but not to the database
+    if memberid is not None and form.is_valid():
+        member = Membership.objects.get(id=memberid)
+        if _in_bill_address(contact, member):
+            for name in BILL_ADDRESS_CONTACTS:
+                if getattr(member, name + '_id') == contact.id:
+                    setattr(member, name, contact)
+            warning = member.paper_address_warning()
+    return render(request, 'membership/paper_address_warning.html', {'warning': warning})
 
 
 @permission_required('membership.read_members')

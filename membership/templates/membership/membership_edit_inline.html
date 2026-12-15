@@ -29,6 +29,7 @@
 {% if membership.organization %}
 {% include "membership/organization_lookup_links.html" %}
 {% endif %}
+{% include "membership/paper_address_warning.html" with warning=membership.paper_address_warning %}
 <hr />
 
 <form method="POST">{% csrf_token %}

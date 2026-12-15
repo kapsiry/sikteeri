@@ -62,6 +62,9 @@
     {% if member.dissociation_pending %}
       <span class="dissociation_pending_until">{% trans "Requests dissociation on" %} {{ member.dissociation_pending_until|date:"j.n.Y" }}</span>
     {% endif %}
+    {% if member.status == "N" or member.status == "P" %}{% with warning=member.paper_address_warning %}{% if warning %}
+      <div class="paper_address_warning compact" title="{{ warning.lines|join:" / " }}">{{ warning.summary }}</div>
+    {% endif %}{% endwith %}{% endif %}
     </li>
 
 {% empty %}

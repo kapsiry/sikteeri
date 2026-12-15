@@ -7,6 +7,9 @@ function enhanceMemberItem (item) {
     item.buttons.css("display", "inline");
     item.append(item.buttons);
 
+    // Notes about the member stay on a line of their own under the row
+    item.append(item.children("div.paper_address_warning"));
+
     // Container for member details
     item.memberDetails = $("<div>");
     item.append(item.memberDetails);

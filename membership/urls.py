@@ -44,6 +44,8 @@ urlpatterns = [
     # Should we use this?
     # <http://docs.djangoproject.com/en/dev/ref/generic-views/#django-views-generic-create-update-create-object>
     re_path(r'contacts/edit/(\d+)/$', membership.views.contact_edit, name='contact_edit'),
+    re_path(r'contacts/edit/(\d+)/address_check/$', membership.views.contact_address_check,
+            name='contact_address_check'),
 
     re_path(r'contacts/add/(billing_contact|tech_contact)/(\d+)/$', membership.views.contact_add, name='contact_add'),
     re_path(r'contacts/remove/(billing_contact|tech_contact)/(\d+)/$', membership.views.contact_remove,
