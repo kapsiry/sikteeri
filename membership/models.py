@@ -1514,6 +1514,14 @@ class BillDelivery(models.Model):
     # Our identifier for the sending. Sending again with the same identifier
     # can't make a second invoice at the operator.
     uuid = models.UUIDField(unique=True, default=uuid.uuid4, editable=False, verbose_name=_('Identifier'))
+    # A letter gets its identifier from the printing service, which tells a
+    # second sending from the first by the file alone. So the file is kept
+    # while it is not known whether the service got it, and a new try gives
+    # the same file.
+    letter_id = models.CharField(max_length=36, blank=True, editable=False,
+                                 verbose_name=_('Identifier at the printing service'))
+    letter_file = models.FileField(upload_to='letters', storage=cache_storage, null=True, blank=True,
+                                   editable=False, verbose_name=_('Letter'))
     route = models.CharField(max_length=1, choices=DELIVERY_ROUTES, verbose_name=_('Route'))
     status = models.CharField(max_length=1, choices=DELIVERY_STATUSES, default=DELIVERY_NEW,
                               verbose_name=_('Status'))
