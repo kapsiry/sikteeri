@@ -842,7 +842,7 @@ def handle_receiver_info(message_id, content):
         notification.save()
 
     if notification.state == models.NOTIFICATION_MATCHED:
-        _notify_member(membership, 'membership/einvoice_ordered_mail.txt', ORDERED_SUBJECT)
+        _notify_member(membership, 'membership/einvoice_ordered_mail.txt', settings.EINVOICE_ORDERED_SUBJECT)
     return notification
 
 
@@ -870,9 +870,6 @@ def accept_notification(notification, save=True, event=None):
         notification.save()
 
 
-ORDERED_SUBJECT = 'Kapsin jäsenmaksulle on tilattu e-lasku'
-
-
 def approve_notification(notification, user, comment):
     """An administrator takes a waiting notification into use although the
     name did not match, for example when a parent pays. The reason has to
@@ -898,7 +895,8 @@ def approve_notification(notification, user, comment):
         notification.refresh_from_db()
         raise ValueError('The details of this notification can not be taken into use: %s'
                          % ' '.join(error.messages))
-    _notify_member(notification.membership, 'membership/einvoice_ordered_mail.txt', ORDERED_SUBJECT)
+    _notify_member(notification.membership, 'membership/einvoice_ordered_mail.txt',
+                   settings.EINVOICE_ORDERED_SUBJECT)
 
 
 def dismiss_notification(notification, user, comment=''):

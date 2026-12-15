@@ -3013,7 +3013,7 @@ class DissociationReminderTest(TestCase):
         self.assertEqual(end, (m.dissociation_pending_until - timedelta(days=1)).date())
         self.assertEqual(message.to, [m.email_to()])
         self.assertEqual(message.from_email, settings.BILLING_FROM_EMAIL)
-        self.assertEqual(message.subject, 'Muistutus: Kapsin jäsenyytesi päättyy %d.%d.%d' % (
+        self.assertEqual(message.subject, 'Test dissociation reminder %d.%d.%d, ignore' % (
             end.day, end.month, end.year))
         self.assertEqual(message.bcc, [])
         self.assertNotIn('CC', message.extra_headers)
@@ -3031,6 +3031,14 @@ class DissociationReminderTest(TestCase):
         makebills()
         makebills()
         self.assertEqual(len(mail.outbox), 1)
+
+    def test_subject_is_a_setting(self):
+        m = self.waiting_member()
+        end = BillingCycle.objects.get(membership=m).end_date()
+        with self.settings(DISSOCIATION_REMINDER_SUBJECT='Yhdistyksen jäsenyytesi päättyy {date}'):
+            makebills()
+        self.assertEqual(mail.outbox[0].subject, 'Yhdistyksen jäsenyytesi päättyy %d.%d.%d' % (
+            end.day, end.month, end.year))
 
     def test_not_reminded_before_the_reminder_day(self):
         m = self.waiting_member(days_left=46)

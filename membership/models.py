@@ -329,8 +329,8 @@ class Membership(models.Model):
             'membership': self, 'member_name': self.name(),
             'requested': self.dissociation_requested, 'last_day': last_day,
             'billing_email': emailutils.parseaddr(settings.BILLING_FROM_EMAIL)[1]})
-        subject = 'Muistutus: Kapsin jäsenyytesi päättyy %d.%d.%d' % (
-            last_day.day, last_day.month, last_day.year)
+        subject = settings.DISSOCIATION_REMINDER_SUBJECT.format(
+            date='%d.%d.%d' % (last_day.day, last_day.month, last_day.year))
         # Marked first: if the message is not sent, the mark is taken back
         with transaction.atomic():
             Membership.objects.filter(pk=self.pk).update(dissociation_reminder_sent=datetime.now())

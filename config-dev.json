@@ -29,6 +29,8 @@
   "BILLING_FROM_EMAIL": "billing@example.com",
   "BILLING_CC_EMAIL": null,
   "BILL_SUBJECT": "Test bill, ignore {id}",
+  "DISSOCIATION_REMINDER_SUBJECT": "Test dissociation reminder {date}, ignore",
+  "EINVOICE_ORDERED_SUBJECT": "Test e-invoice ordered, ignore",
   "ENABLE_REMINDERS": false,
   "REMINDER_GRACE_DAYS": 14,
   "REMINDER_SUBJECT": "Test reminder {id}, ignore",

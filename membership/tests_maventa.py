@@ -2217,7 +2217,7 @@ class PreapprovedMemberOrderTest(TestCase):
         self.assertEqual((details.channel, details.einvoice_address), ('I', 'FI4941452835555555'))
         # The member is told like any other
         self.assertEqual(len(mail.outbox), 1)
-        self.assertIn('e-lasku', mail.outbox[0].subject)
+        self.assertEqual(mail.outbox[0].subject, 'Test e-invoice ordered, ignore')
         mail.outbox.clear()
         # The first bill, made after the approval, goes to the online bank
         self.member.approve(self.user)
@@ -2228,6 +2228,13 @@ class PreapprovedMemberOrderTest(TestCase):
             self.assertEqual(upload.call_count, 1)
         self.assertEqual(len(mail.outbox), 0)
         self.assertEqual(BillDelivery.objects.get().bill.type, 'I')
+
+    def test_subject_of_the_message_to_the_member_is_a_setting(self):
+        self.member.preapprove(self.user)
+        mail.outbox.clear()
+        with override_settings(EINVOICE_ORDERED_SUBJECT='Yhdistyksen jäsenmaksulle on tilattu e-lasku'):
+            maventa.handle_receiver_info('early', receiver_info(self.member))
+        self.assertEqual(mail.outbox[0].subject, 'Yhdistyksen jäsenmaksulle on tilattu e-lasku')
 
     def test_name_is_compared_also_for_a_preapproved_member(self):
         self.member.preapprove(self.user)
