@@ -498,6 +498,12 @@ def invoicing_details_edit(request, id, template_name='membership/invoicing_deta
                 log_change(details, request.user, change_message="Invoicing details added")
             else:
                 log_change(details, request.user, before, model_to_dict(details))
+            from membership.billing import maventa
+            from membership.models import INVOICING_EVENT_CHANGED, INVOICING_EVENT_RESUMED
+            if before['channel'] != details.channel:
+                maventa.record_event(membership, INVOICING_EVENT_CHANGED)
+            if before.get('einvoice_paused_on') and not details.einvoice_paused_on:
+                maventa.record_event(membership, INVOICING_EVENT_RESUMED)
             messages.success(request, _("Invoicing details saved."))
             return redirect('invoicing_details_edit', id)
         else:
@@ -505,11 +511,15 @@ def invoicing_details_edit(request, id, template_name='membership/invoicing_deta
     else:
         form = InvoicingDetailsForm(instance=details)
     logentries = [] if is_new else bake_log_entries(details.logs.all())
+    from membership.models import BillDelivery, EinvoiceNotification
     return render(request, template_name, {
         'form': form, 'membership': membership, 'details': details, 'is_new': is_new, 'logentries': logentries,
         # Shown beside the fields every time the page is opened, not only right after saving
         'warnings': [] if is_new else InvoicingDetails.objects.get(pk=details.pk).warnings(),
-    })
+        'operator_off': (not settings.MAVENTA_ENABLED and not is_new
+                         and InvoicingDetails.objects.filter(pk=details.pk, channel='I').exists()),
+        'notifications': EinvoiceNotification.objects.filter(membership=membership),
+        'deliveries': BillDelivery.objects.filter(bill__billingcycle__membership=membership)[:20]})
 
 
 @permission_required('membership.read_members')
@@ -663,12 +673,285 @@ def import_payments(request, template_name='membership/import_payments.html'):
                    'import_messages': import_messages})
 
 
+EINVOICE_PAGES = (
+    ('einvoice_status', _("Waiting for handling")),
+    ('einvoice_failures', _("Delivery problems")),
+    ('einvoice_paused', _("Paused")),
+    ('einvoice_handled', _("Handled notifications")),
+    ('einvoice_deliveries', _("Sent bills")),
+    ('einvoice_events', _("Changes")),
+    ('einvoice_statistics', _("Statistics")),
+)
+
+
+def _paginated(request, objects):
+    """One page of a list, in the form the paging snippet of the member
+    and bill lists expects."""
+    from django.core.paginator import Paginator
+    paginator = Paginator(objects, settings.ENTRIES_PER_PAGE)
+    page_obj = paginator.get_page(request.GET.get('page'))
+    return {'object_list': page_obj.object_list, 'page_obj': page_obj, 'paginator': paginator,
+            'page': page_obj.number, 'is_paginated': paginator.num_pages > 1, 'querystring': {}}
+
+
+def _einvoice_context(current, **context):
+    """What every e-invoice page shows: the pages to move between, with the
+    number of things waiting on each."""
+    from membership.billing import maventa
+    from membership.models import (EinvoiceNotification, InvoicingDetails,
+                                   NOTIFICATION_WAITING, NOTIFICATION_UNMATCHED)
+    counts = {
+        'einvoice_status': EinvoiceNotification.objects.filter(
+            state__in=(NOTIFICATION_WAITING, NOTIFICATION_UNMATCHED)).count(),
+        'einvoice_failures': len(maventa.open_failures()),
+        'einvoice_paused': InvoicingDetails.objects.filter(einvoice_paused_on__isnull=False).count(),
+    }
+    context.update({
+        'title': _("E-invoices"),
+        'enabled': settings.MAVENTA_ENABLED,
+        'trial_members': ', '.join(str(number) for number in settings.EINVOICE_TRIAL_MEMBERS),
+        'einvoice_pages': [{'name': name, 'title': title, 'count': counts.get(name), 'current': name == current}
+                           for name, title in EINVOICE_PAGES],
+    })
+    return context
+
+
+@permission_required('membership.read_bills')
+def einvoice_status(request, template_name='membership/einvoice_status.html'):
+    """Reception notifications that did not start e-invoicing by themselves
+    and wait for a person. Each one is opened to decide."""
+    from membership.models import EinvoiceNotification, NOTIFICATION_WAITING, NOTIFICATION_UNMATCHED
+    waiting = EinvoiceNotification.objects.select_related('membership').filter(
+        state__in=(NOTIFICATION_WAITING, NOTIFICATION_UNMATCHED))
+    return render(request, template_name, _einvoice_context(
+        'einvoice_status', waiting=waiting, keep_days=settings.EINVOICE_NOTIFICATION_KEEP_DAYS))
+
+
+@permission_required('membership.read_bills')
+def einvoice_notification_edit(request, id, template_name='membership/einvoice_notification_edit.html'):
+    """One reception notification: when it is removed, and the decision on
+    one that waits."""
+    from membership.billing import maventa
+    from membership.forms import EinvoiceNotificationForm
+    from membership.models import (EinvoiceNotification, NOTIFICATION_MATCHED, NOTIFICATION_APPROVED,
+                                   NOTIFICATION_WAITING, NOTIFICATION_UNMATCHED)
+    notification = get_object_or_404(EinvoiceNotification, id=id)
+    # An accepted one is the record of the agreement: kept while in use
+    editable = notification.state not in (NOTIFICATION_MATCHED, NOTIFICATION_APPROVED)
+    form = None
+    if request.method == 'POST':
+        if not request.user.has_perm('membership.manage_bills'):
+            messages.error(request, _("You are not authorized to modify bills."))
+            return redirect('einvoice_notification_edit', id)
+        if not editable:
+            return redirect('einvoice_notification_edit', id)
+        form = EinvoiceNotificationForm(request.POST, notification=notification)
+        if form.is_valid():
+            data = form.cleaned_data
+            try:
+                if data['remove_after'] != notification.remove_after:
+                    before = model_to_dict(notification, fields=['remove_after'])
+                    notification.remove_after = data['remove_after']
+                    notification.save()
+                    log_change(notification, request.user, before,
+                               model_to_dict(notification, fields=['remove_after']))
+                    messages.success(request, _("Removal date saved."))
+                if 'member' in form.fields and form.membership != notification.membership:
+                    # A person corrects whom the notification is for. It
+                    # still needs a decision: nothing starts from this.
+                    before = model_to_dict(notification, fields=['membership', 'state'])
+                    notification.membership = form.membership
+                    notification.state = (NOTIFICATION_UNMATCHED if form.membership is None
+                                          else NOTIFICATION_WAITING)
+                    notification.save()
+                    log_change(notification, request.user, before,
+                               model_to_dict(notification, fields=['membership', 'state']))
+                    messages.success(request, _("Member of the notification changed."))
+                decision = data.get('decision')
+                if decision == 'approve':
+                    maventa.approve_notification(notification, request.user, data['comment'])
+                    messages.success(request, _("E-invoicing started for member %s.") % notification.membership_id)
+                elif decision == 'dismiss':
+                    maventa.dismiss_notification(notification, request.user, data['comment'])
+                    messages.success(request, _("Notification dismissed."))
+                elif notification.is_open() and data['comment'] != notification.comment:
+                    notification.comment = data['comment']
+                    notification.save()
+                    messages.success(request, _("Comment saved."))
+            except (ValueError, maventa.MaventaError) as error:
+                messages.error(request, str(error))
+            if decision:
+                return redirect('einvoice_status')
+            return redirect('einvoice_notification_edit', id)
+        messages.error(request, _("Changes not saved."))
+    elif editable:
+        form = EinvoiceNotificationForm(notification=notification)
+    return render(request, template_name, _einvoice_context(
+        None, notification=notification, form=form,
+        logentries=bake_log_entries(notification.logs.all())))
+
+
+@permission_required('membership.read_bills')
+def einvoice_failures(request, template_name='membership/einvoice_failures.html'):
+    """E-invoices that were not delivered. One can be sent again as an
+    e-invoice; otherwise it is emailed when its time comes."""
+    from membership.billing import maventa
+    from membership.models import BillDelivery
+    if request.method == 'POST':
+        if not request.user.has_perm('membership.manage_bills'):
+            messages.error(request, _("You are not authorized to modify bills."))
+            return redirect('einvoice_failures')
+        old = get_object_or_404(BillDelivery, id=request.POST.get('id'))
+        try:
+            if old not in maventa.open_failures():
+                messages.error(request, _("This bill does not wait for sending any more."))
+            else:
+                delivery = maventa.send_bill(old.bill)
+                log_change(old.bill, request.user, change_message="E-invoice sent again")
+                if delivery.sent:
+                    messages.success(request, _("Bill %s sent again as an e-invoice.") % old.bill_id)
+                else:
+                    messages.error(request, _("Bill %(bill)s was not sent: %(reason)s")
+                                   % {'bill': old.bill_id, 'reason': delivery.message})
+        except (ValueError, maventa.MaventaError) as error:
+            messages.error(request, str(error))
+        return redirect('einvoice_failures')
+    failures = [{'delivery': delivery, 'since': maventa.failed_since(delivery),
+                 'email_on': maventa.fallback_date(delivery)} for delivery in maventa.open_failures()]
+    return render(request, template_name, _einvoice_context(
+        'einvoice_failures', failures=failures, fallback_days=settings.EINVOICE_FALLBACK_DAYS))
+
+
+@permission_required('membership.read_bills')
+def einvoice_paused(request, template_name='membership/einvoice_paused.html'):
+    """Members whose e-invoices are paused. The pause of a person ends when
+    the member orders again in the bank, the pause of an organization when
+    its e-invoice address is corrected in the invoicing details."""
+    from membership.models import InvoicingDetails
+    paused = InvoicingDetails.objects.filter(einvoice_paused_on__isnull=False).select_related(
+        'membership').order_by('einvoice_paused_on', 'membership_id')
+    return render(request, template_name, _einvoice_context(
+        'einvoice_paused',
+        paused_persons=paused.filter(membership__organization__isnull=True),
+        paused_organizations=paused.filter(membership__organization__isnull=False)))
+
+
+@permission_required('membership.read_bills')
+def einvoice_handled(request, template_name='membership/einvoice_handled.html'):
+    """Reception notifications that have been handled, newest first."""
+    from membership.models import EinvoiceNotification, NOTIFICATION_WAITING, NOTIFICATION_UNMATCHED
+    handled = EinvoiceNotification.objects.select_related('membership').exclude(
+        state__in=(NOTIFICATION_WAITING, NOTIFICATION_UNMATCHED))
+    return render(request, template_name, _einvoice_context('einvoice_handled', **_paginated(request, handled)))
+
+
+@permission_required('membership.read_bills')
+def einvoice_deliveries(request, template_name='membership/einvoice_deliveries.html'):
+    """Bills given to the e-invoice operator, newest first."""
+    from membership.models import BillDelivery
+    deliveries = BillDelivery.objects.select_related('bill__billingcycle__membership__invoicing_details')
+    return render(request, template_name, _einvoice_context('einvoice_deliveries',
+                                                            **_paginated(request, deliveries)))
+
+
+@permission_required('membership.read_bills')
+def einvoice_events(request, template_name='membership/einvoice_events.html'):
+    """Changes in how members are invoiced, newest first."""
+    from membership.models import InvoicingEvent
+    events = InvoicingEvent.objects.select_related('membership')
+    return render(request, template_name, _einvoice_context('einvoice_events', **_paginated(request, events)))
+
+
+def _with_change(counts):
+    """[(count, change from the month before or None)] for counts given
+    oldest first."""
+    return [(count, None if index == 0 else count - counts[index - 1]) for index, count in enumerate(counts)]
+
+
+@permission_required('membership.read_bills')
+def einvoice_statistics(request, template_name='membership/einvoice_statistics.html'):
+    """Bills sent through the operator and changes in how members are
+    invoiced, per month for a year. B2B is organizations, B2C persons."""
+    from membership.models import (BillDelivery, InvoicingDetails, InvoicingEvent, INVOICING_EVENTS,
+                                   INVOICING_CHANNEL_EINVOICE, DELIVERY_EINVOICE, DELIVERY_PRINT)
+    now = datetime.now()
+    months = []
+    year, month = now.year, now.month
+    for i in range(12):
+        months.append('%04d-%02d' % (year, month))
+        year, month = (year, month - 1) if month > 1 else (year - 1, 12)
+    months.reverse()
+    since = datetime(int(months[0][:4]), int(months[0][5:]), 1)
+
+    # A bill counts once in the month it was first given to the operator,
+    # however many times it was sent again
+    sent = {}
+    deliveries = BillDelivery.objects.filter(sent__gte=since).order_by('sent').values_list(
+        'bill_id', 'route', 'sent', 'bill__billingcycle__membership__organization_id')
+    seen = set()
+    for bill_id, route, when, organization_id in deliveries:
+        if (bill_id, route) in seen:
+            continue
+        seen.add((bill_id, route))
+        if route == DELIVERY_PRINT:
+            kind = 'letter'
+        elif route == DELIVERY_EINVOICE:
+            kind = 'b2b' if organization_id else 'b2c'
+        else:
+            continue
+        sent.setdefault(when.strftime('%Y-%m'), {}).setdefault(kind, 0)
+        sent[when.strftime('%Y-%m')][kind] += 1
+    columns = [_with_change([sent.get(name, {}).get(kind, 0) for name in months])
+               for kind in ('b2b', 'b2c', 'letter')]
+    sent_rows = [(name, [column[index] for column in columns]) for index, name in enumerate(months)]
+
+    events = {}
+    for created, event in InvoicingEvent.objects.filter(created__gte=since).values_list('created', 'event'):
+        events.setdefault(created.strftime('%Y-%m'), {}).setdefault(event, 0)
+        events[created.strftime('%Y-%m')][event] += 1
+    columns = [_with_change([events.get(name, {}).get(code, 0) for name in months])
+               for code, title in INVOICING_EVENTS]
+    event_rows = [(name, [column[index] for column in columns]) for index, name in enumerate(months)]
+
+    using = InvoicingDetails.objects.filter(channel=INVOICING_CHANNEL_EINVOICE)
+    return render(request, template_name, _einvoice_context(
+        'einvoice_statistics',
+        b2b_now=using.filter(membership__organization__isnull=False).count(),
+        b2c_now=using.filter(membership__organization__isnull=True).count(),
+        paused_now=using.filter(einvoice_paused_on__isnull=False).count(),
+        sent_rows=list(reversed(sent_rows)),
+        event_rows=list(reversed(event_rows)),
+        event_names=[title for code, title in INVOICING_EVENTS]))
+
+
 @permission_required('membership.read_bills')
 def print_reminders(request, **kwargs):
+    from membership.billing import maventa
     output_messages = []
+    payments_fresh, latest_payment = maventa.payments_are_fresh()
     if request.method == 'POST':
         try:
-            if 'marksent' in request.POST:
+            if 'sendletters' in request.POST:
+                if not settings.MAVENTA_ENABLED:
+                    output_messages.append(_('Sending letters is not in use'))
+                elif not request.user.has_perm('membership.manage_bills'):
+                    output_messages.append(_('You are not authorized to modify bills.'))
+                elif not payments_fresh and 'old_payments_ok' not in request.POST:
+                    output_messages.append(_('Not sent: import the payments first, or tick the box to send anyway.'))
+                else:
+                    try:
+                        results = maventa.send_paper_reminders()
+                    except maventa.MaventaError as error:
+                        results = []
+                        output_messages.append(str(error))
+                    sent = [delivery for cycle, delivery in results if delivery.sent]
+                    output_messages.append(_('Reminders sent as letters: %d') % len(sent))
+                    for cycle, delivery in results:
+                        if not delivery.sent:
+                            output_messages.append(_('Member %(member)s: not sent, tried again on the daily run: '
+                                                     '%(reason)s') % {'member': cycle.membership_id,
+                                                                      'reason': delivery.message})
+            elif 'marksent' in request.POST:
                 for billing_cycle in BillingCycle.get_reminder_billingcycles().all():
                     bill = Bill(billingcycle=billing_cycle, type='P')
                     bill.reminder_count = billing_cycle.bill_set.count()
@@ -687,9 +970,17 @@ def print_reminders(request, **kwargs):
             output_messages.append(_('Error processing PDF'))
         except IOError:
             output_messages.append(_('Cannot open PDF file'))
+    letters_ready, letters_waiting = maventa.paper_reminders_due()
     return render(request, 'membership/print_reminders.html',
                   {'title': _("Print paper reminders"),
                    'output_messages': output_messages,
+                   'letters_enabled': settings.MAVENTA_ENABLED,
+                   'letters_ready': len(letters_ready),
+                   'letters_waiting': len(letters_waiting),
+                   'letters_wait_days': settings.PAPER_REMINDER_WAIT_DAYS,
+                   'payments_fresh': payments_fresh,
+                   'latest_payment': latest_payment,
+                   'payment_max_age': settings.PAPER_REMINDER_PAYMENT_MAX_AGE_DAYS,
                    'count': BillingCycle.get_reminder_billingcycles().count()})
 
 

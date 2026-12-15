@@ -123,13 +123,7 @@
     {% if bill.is_reminder %}{% trans "Reminder" %} {{bill.id}} ({{bill.reminder_count}})
     {% else %}{% trans "Bill" %} {{bill.id}}{% endif %}</a>
 
-    {% if bill.type == 'E' %}
-                @
-    {% elif bill.type == 'S' %}
-                &#x1f4f1;
-    {% elif bill.type == 'P' %}
-                &#x2709;
-    {% endif %}
+    <span title="{{ bill.get_type_display }}">{% if bill.type == 'E' %}@{% elif bill.type == 'S' %}&#x1f4f1;{% elif bill.type == 'P' %}&#x2709;{% elif bill.type == 'I' %}&#x1f3e6;{% endif %}</span>
 
 
               <small>({{bill.reference_number|fref:"0"}})</small>
@@ -138,6 +132,7 @@
               ({% if billingcycle.is_paid %}{% trans "paid" %}{% else %}{% trans "not paid" %}{% if billingcycle.is_cancelled %}, {% trans "cancelled bill" %}{% endif %}{% endif %})
               <small><a href="https://tuki.kapsi.fi/otrs/index.pl?Action=AgentTicketSearch&amp;Subaction=Search&amp;Subject={% if bill.is_reminder %}muistutus{% else %}maksulasku{% endif %}+{{bill.id}}" target="_blank">OTRS</a></small>
               <small><a href="{% url "bill_pdf" bill.id %}" target="_blank">PDF</a></small>
+              {% for delivery in bill.billdelivery_set.all %}<br /><small>{{ delivery.get_route_display }} {{ delivery.created|date:"SHORT_DATE_FORMAT" }}: {{ delivery.get_status_display }}{% if delivery.message %} ({{ delivery.message }}){% endif %}</small>{% endfor %}
             </li>
             {% endfor %}
 

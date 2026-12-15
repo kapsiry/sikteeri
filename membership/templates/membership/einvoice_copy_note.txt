@@ -1,0 +1,4 @@
+{% if is_organization %}Tämä on kopio laskusta, joka on lähetetty verkkolaskuna. Maksa lasku
+vain kerran.{% else %}Tämä on kopio laskusta, joka on lähetetty e-laskuna verkkopankkiisi.
+Maksa lasku vain kerran: jos hyväksyt e-laskun verkkopankissa tai se
+maksetaan automaattisesti, älä maksa tätä kopiota erikseen.{% endif %}

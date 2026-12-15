@@ -17,5 +17,22 @@
 <input type="submit" value="{% trans "Mark reminders as sent" %}" {%if count == 0 %}disabled=disabled{% endif %} />
 </form>
 </p>
+{% if letters_enabled %}
+<h2>{% trans "Send reminders as letters" %}</h2>
+<p>
+{% trans "The reminders are given to the printing service of the e-invoice operator and marked as sent here." %}
+<br />{% blocktrans %}A letter is sent at the earliest {{ letters_wait_days }} days after the second email reminder.{% endblocktrans %}
+{% trans "Ready to be sent" %}: {{ letters_ready }}. {% trans "Still waiting" %}: {{ letters_waiting }}.
+</p>
+<p{% if not payments_fresh %} class="error"{% endif %}>
+{% if latest_payment %}{% trans "Latest imported payment" %}: {{ latest_payment|date:"SHORT_DATE_FORMAT" }}.{% else %}{% trans "No payments have been imported." %}{% endif %}
+{% if not payments_fresh %}{% blocktrans %}It is more than {{ payment_max_age }} days old. Somebody who has paid may get a letter: import the payments first.{% endblocktrans %}{% endif %}
+</p>
+<form method="POST">{% csrf_token %}
+<input type="hidden" name="sendletters" value="1">
+{% if not payments_fresh %}<p><input type="checkbox" name="old_payments_ok" id="old_payments_ok" value="1"> <label for="old_payments_ok">{% trans "Send although payments have not been imported lately" %}</label></p>{% endif %}
+<input type="submit" value="{% trans "Send reminders as letters" %}" {% if letters_ready == 0 or not perms.membership.manage_bills %}disabled=disabled{% endif %} />
+</form>
+{% endif %}
 <p><a href="{% url "locked_cycle_list" %}">{% trans "List reminders" %}</a> {% trans "count" %}: {{count}}</p>
 {% endblock %}

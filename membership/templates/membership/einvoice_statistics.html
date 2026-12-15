@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% load i18n %}
+
+{% block content %}
+{% include "membership/einvoice_pages.html" %}
+<h3>{% trans "Members invoiced by e-invoice now" %}</h3>
+<table>
+<tr><th>{% trans "B2B: companies and associations" %}</th><th>{% trans "B2C: persons" %}</th><th>{% trans "Of these paused" %}</th></tr>
+<tr><td class="number">{{ b2b_now }}</td><td class="number">{{ b2c_now }}</td><td class="number">{{ paused_now }}</td></tr>
+</table>
+
+<h3>{% trans "Bills sent through the e-invoice operator per month" %}</h3>
+<p>{% trans "A bill is counted once, in the month it was first sent. The change from the month before is in brackets." %}</p>
+<table>
+<tr><th>{% trans "Month" %}</th><th>{% trans "B2B e-invoices" %}</th><th>{% trans "B2C e-invoices" %}</th><th>{% trans "Letters" %}</th></tr>
+{% for month, counts in sent_rows %}
+<tr><td>{{ month }}</td>{% for count, change in counts %}<td class="number">{{ count }} <span class="change">{% if change %}({% if change > 0 %}+{% endif %}{{ change }}){% endif %}</span></td>{% endfor %}</tr>
+{% endfor %}
+</table>
+
+<h3>{% trans "Changes in how members are invoiced per month" %}</h3>
+<table class="wrapheads">
+<tr><th>{% trans "Month" %}</th>{% for name in event_names %}<th>{{ name }}</th>{% endfor %}</tr>
+{% for month, counts in event_rows %}
+<tr><td>{{ month }}</td>{% for count, change in counts %}<td class="number">{{ count }} <span class="change">{% if change %}({% if change > 0 %}+{% endif %}{{ change }}){% endif %}</span></td>{% endfor %}</tr>
+{% endfor %}
+</table>
+{% endblock %}

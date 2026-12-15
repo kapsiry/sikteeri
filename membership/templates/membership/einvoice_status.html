@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% load i18n %}
+
+{% block content %}
+{% include "membership/einvoice_pages.html" %}
+<h3>{% trans "Reception notifications waiting for a person" %}</h3>
+<p>{% blocktrans %}These e-invoice orders made in an online bank could not be taken into use automatically; the reason is shown in the State column. The member still gets bills by email. Open a notification to approve or dismiss the order or to change the day it is removed. A notification is removed {{ keep_days }} days after its arrival unless the day is changed.{% endblocktrans %}</p>
+{% if waiting %}
+<table class="fit">
+<tr><th>{% trans "Received" %}</th><th>{% trans "Name of the payer" %}</th><th title="{% trans "Identifier given by the payer" %}">{% trans "Identifier" %}</th><th>{% trans "Member" %}</th><th>{% trans "State" %}</th></tr>
+{% for notification in waiting %}
+<tr>
+  <td><a href="{% url "einvoice_notification_edit" notification.id %}">{{ notification.received|date:"SHORT_DATE_FORMAT" }}</a></td>
+  <td><a href="{% url "einvoice_notification_edit" notification.id %}">{{ notification.payer_name|default:"–" }}</a></td>
+  <td>{{ notification.identifier }}</td>
+  <td>{% if notification.membership %}#{{ notification.membership.id }} {{ notification.membership.name }}{% else %}&ndash;{% endif %}</td>
+  <td>{{ notification.state_text }}{% if notification.comment %}
+    <span class="message">{{ notification.comment }}</span>{% endif %}</td>
+</tr>
+{% endfor %}
+</table>
+{% else %}<p>{% trans "None." %}</p>{% endif %}
+{% endblock %}

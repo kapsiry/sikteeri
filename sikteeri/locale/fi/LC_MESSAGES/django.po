@@ -163,3 +163,6 @@ msgstr "Kirjaudu sisään"
 #: views.py:24
 msgid "Under maintenance"
 msgstr "Tilapäisesti poissa käytöstä"
+
+msgid "E-invoices"
+msgstr "E-laskut"

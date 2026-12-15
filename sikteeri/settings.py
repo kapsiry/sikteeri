@@ -107,6 +107,88 @@ PDF_PRINT_LAYOUT = config.get('PDF_PRINT_LAYOUT', 'ipost')
 BILL_VAT_EXEMPTION_NOTE = config.get('BILL_VAT_EXEMPTION_NOTE',
                                      'Yleishyödyllisen yhdistyksen toiminta, AVL 4 §')
 
+# The association as the seller on e-invoices
+ORGANIZATION_NAME = config.get('ORGANIZATION_NAME', 'Kapsi Internet-käyttäjät ry')
+ORGANIZATION_STREET_ADDRESS = config.get('ORGANIZATION_STREET_ADDRESS', 'Kaitoväylä 14 B 9')
+ORGANIZATION_POSTAL_CODE = config.get('ORGANIZATION_POSTAL_CODE', '90570')
+ORGANIZATION_POST_OFFICE = config.get('ORGANIZATION_POST_OFFICE', 'OULU')
+ORGANIZATION_HOME_TOWN = config.get('ORGANIZATION_HOME_TOWN', 'Oulu')
+
+# E-invoices and letters through Maventa. Off by default: bills go by email.
+# The address is the test environment unless the production one is set.
+MAVENTA_ENABLED = bool(config.get('MAVENTA_ENABLED', False))
+MAVENTA_API_URL = config.get('MAVENTA_API_URL', 'https://ax-stage.maventa.com')
+MAVENTA_COMPANY_ID = config.get('MAVENTA_COMPANY_ID', '')
+MAVENTA_USER_API_KEY = config.get('MAVENTA_USER_API_KEY', '')
+MAVENTA_VENDOR_API_KEY = config.get('MAVENTA_VENDOR_API_KEY', '')
+# Operator code of Maventa and our own e-invoice address as the sender.
+# Empty address: the OVT code made from BUSINESS_ID.
+MAVENTA_OPERATOR_ID = config.get('MAVENTA_OPERATOR_ID', '003721291126')
+MAVENTA_SENDER_EIA = config.get('MAVENTA_SENDER_EIA', '')
+# The intermediator consumer e-invoices are sent from. It has to be the one
+# named in the invoicer notification; the operator's consumer traffic goes
+# through Danske Bank.
+MAVENTA_CONSUMER_INTERMEDIATOR = config.get('MAVENTA_CONSUMER_INTERMEDIATOR', 'DABAFIHH')
+# The payment reason code of the invoicer notification given to the banks.
+# Consumer e-invoices can't be sent without it.
+MAVENTA_PAYMENT_INSTRUCTION_ID = config.get('MAVENTA_PAYMENT_INSTRUCTION_ID', '')
+# Letters: colour is billed for every page. With digital post allowed a
+# letter may be delivered to the receiver's OmaPosti instead of on paper.
+MAVENTA_PRINT_COLOR = bool(config.get('MAVENTA_PRINT_COLOR', False))
+MAVENTA_PRINT_DIGITAL_POST = bool(config.get('MAVENTA_PRINT_DIGITAL_POST', False))
+# How long the status of a delivered invoice is still checked: an invoice
+# can fail after it has been reported as delivered.
+MAVENTA_STATUS_CHECK_DAYS = int(config.get('MAVENTA_STATUS_CHECK_DAYS', 30))
+# How long an e-invoice that could not be delivered waits for somebody to
+# fix and send it again, before the bill is emailed instead and e-invoicing
+# is paused for the member
+EINVOICE_FALLBACK_DAYS = int(config.get('EINVOICE_FALLBACK_DAYS', 14))
+# How long a reception notification that did not start e-invoicing (waiting,
+# no such member, dismissed, ended) is kept before it is removed. Can be
+# changed for one notification on the e-invoice page.
+EINVOICE_NOTIFICATION_KEEP_DAYS = int(config.get('EINVOICE_NOTIFICATION_KEEP_DAYS', 183))
+# True when the invoicer notification is published at the banks, so that
+# members can order the e-invoice: email bills and the pre-approval email
+# then tell how.
+EINVOICE_ORDERING_OPEN = config.get('EINVOICE_ORDERING_OPEN', False)
+# The daily run says so when no reception notification has arrived in this
+# many days: the connection or the invoicer notification may be broken.
+# 0: not checked.
+EINVOICE_NOTIFICATION_ALERT_DAYS = int(config.get('EINVOICE_NOTIFICATION_ALERT_DAYS', 0))
+# The daily run starts with a warning when at least this many e-invoices
+# wait undelivered: probably a fault at the operator or a bank, not the members
+EINVOICE_FAILURE_ALERT_COUNT = int(config.get('EINVOICE_FAILURE_ALERT_COUNT', 5))
+# Tell each person member once, this many days before the next bill, that
+# the fee can be ordered as an e-invoice. 0: not told. Needs
+# EINVOICE_ORDERING_OPEN.
+EINVOICE_OFFER_DAYS = int(config.get('EINVOICE_OFFER_DAYS', 0))
+# True when bills and reminders may tell organization members that the bill
+# can be had as an e-invoice, and ask for their e-invoice address. Off during
+# a pilot. Needs MAVENTA_ENABLED.
+EINVOICE_ORGANIZATION_OFFER = bool(config.get('EINVOICE_ORGANIZATION_OFFER', False))
+# Member numbers of a pilot. While the list is not empty, an e-invoice order
+# made in an online bank is taken into use by itself only for these members;
+# an order of anybody else waits for a person. Empty: no limit.
+EINVOICE_TRIAL_MEMBERS = [int(number) for number in config.get('EINVOICE_TRIAL_MEMBERS', [])]
+# A paper reminder is sent as a letter at the earliest this many days after
+# the second email reminder, so that the member has time to act on the email
+PAPER_REMINDER_WAIT_DAYS = int(config.get('PAPER_REMINDER_WAIT_DAYS', 7))
+# Paper reminders are not sent unless a payment at most this many days old
+# has been imported: otherwise somebody who has paid could get a letter
+PAPER_REMINDER_PAYMENT_MAX_AGE_DAYS = int(config.get('PAPER_REMINDER_PAYMENT_MAX_AGE_DAYS', 4))
+
+# VAT code on e-invoices when the fee has no VAT: "E" (exempt) or "O"
+# (outside the scope of VAT). The reason text is BILL_VAT_EXEMPTION_NOTE.
+FINVOICE_VAT_EXEMPT_CODE = config.get('FINVOICE_VAT_EXEMPT_CODE', 'E')
+# The reason of the exemption as a code of the European list (VATEX), written
+# beside the reason text when the VAT code is "E". The default is article
+# 132(1)(l) of the VAT directive: services of a non-profit organization to its
+# members for a membership fee. Empty: only the text is written.
+FINVOICE_VAT_EXEMPTION_REASON_CODE = config.get('FINVOICE_VAT_EXEMPTION_REASON_CODE', 'VATEX-EU-132-1L')
+# Mark e-invoices to organizations as following the European standard,
+# which makes the operator check them against its rules
+FINVOICE_EN16931 = bool(config.get('FINVOICE_EN16931', True))
+
 # Send bills how many days before new cycle starts
 BILL_DAYS_BEFORE_CYCLE = int(get_required('BILL_DAYS_BEFORE_CYCLE'))
 

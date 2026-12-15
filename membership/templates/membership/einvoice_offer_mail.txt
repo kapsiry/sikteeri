@@ -1,0 +1,22 @@
+Hei {{ member_name }},
+
+Kapsin jäsenmaksun saa nyt e-laskuna verkkopankkiin. Seuraava
+jäsenmaksulaskusi lähetetään noin kuukauden kuluttua.
+
+Jos haluat sen ja tulevat laskut e-laskuina:
+
+1. Kirjaudu omaan verkkopankkiisi ja etsi e-laskun tilaus.
+2. Valitse laskuttajaksi Kapsi Internet-käyttäjät ry.
+3. Anna jäsennumerosi: {{ membership.id }}
+
+Tilaajan nimen on oltava sama kuin jäsenen. Vahvistamme tilauksen
+sähköpostilla, kun pankki on välittänyt sen meille. Siihen voi mennä
+muutama päivä. Maksumuistutukset lähetämme aina sähköpostilla.
+
+Jos et tee mitään, lasku tulee sähköpostilla kuten ennenkin. Tämä viesti
+lähetetään vain kerran.
+
+Kysymykset: {{ billing_email }}
+
+Terveisin
+Kapsi Internet-käyttäjät ry

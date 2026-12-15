@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% load i18n einvoice %}
+
+{% block content %}
+{% include "membership/einvoice_pages.html" %}
+<h3>{% trans "E-invoices that were not delivered" %}</h3>
+<p>{% blocktrans %}Find the cause and correct the address in the member's invoicing details if needed. "Send the Finvoice again" gives the same bill to the e-invoice operator again; it does not send an email. If the bill is still undelivered {{ fallback_days }} days after the failure, it is emailed to the member as a fallback on the day shown and e-invoicing is paused for the member.{% endblocktrans %}</p>
+{% if failures %}
+<table class="fit">
+<tr><th>{% trans "Bill" %}</th><th>{% trans "Member" %}</th><th>{% trans "Status" %}</th><th>{% trans "Failed on" %}</th><th>{% trans "Fallback sending by email" %}</th><th></th></tr>
+{% for failure in failures %}{% with delivery=failure.delivery membership=failure.delivery.bill.billingcycle.membership %}
+<tr>
+  <td><a href="{% url "bill_edit" delivery.bill_id %}">{{ delivery.bill_id }}</a></td>
+  <td><a href="{% url "invoicing_details_edit" membership.id %}">#{{ membership.id }} {{ membership.name }}</a></td>
+  <td>{{ delivery.get_status_display }}{% if delivery.message %}
+    <span class="message">{{ delivery.message|short_for_person:membership }}</span>{% endif %}</td>
+  <td>{{ failure.since|date:"SHORT_DATE_FORMAT" }}</td>
+  <td>{% if failure.email_on %}{{ failure.email_on|date:"SHORT_DATE_FORMAT" }}{% else %}{% trans "no fallback: e-invoice only" %}{% endif %}</td>
+  <td>{% if perms.membership.manage_bills %}
+    <form method="POST">{% csrf_token %}
+      <input type="hidden" name="id" value="{{ delivery.id }}">
+      <input type="submit" value="{% trans "Send the Finvoice again" %}">
+    </form>{% endif %}
+  </td>
+</tr>
+{% endwith %}{% endfor %}
+</table>
+{% else %}<p>{% trans "None." %}</p>{% endif %}
+{% endblock %}

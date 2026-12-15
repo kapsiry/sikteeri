@@ -1,4 +1,6 @@
-Hei!
+{% if preface %}{{ preface }}
+
+{% endif %}Hei!
 
 Havaitsimme jäsenmaksuseurannassa puuttuvia maksusuorituksia. Tämä on
 muistutus jäsenmaksujen maksamisesta. Maksamaton jäsenmaksu johtaa
@@ -64,8 +66,12 @@ Viitenumeroa on EHDOTTOMASTI käytettävä jotta maksu kohdistuu oikein!
 
 Maksamaton jäsenmaksu johtaa palveluiden lukitsemiseen ja myöhemmin
 jäsenen erottamiseen yhdistyksestä!
+{% if einvoice_info %}
 
-
+{{ einvoice_info.title }}
+--------------------------------------------------------------------
+{{ einvoice_info.wrapped }}
+{% endif %}
 
 Laskuttaja
 --------------------------------------------------------------------

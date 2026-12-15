@@ -8,6 +8,7 @@ from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.template.loader import render_to_string
 
 import logging
+from datetime import datetime
 logger = logging.getLogger("membership.email_utils")
 
 
@@ -66,6 +67,8 @@ def bill_sender(sender, instance=None, **kwargs):
     else:
         attachments = []
 
+    # A note before the bill, for example why it comes by email this time,
+    # is added by the templates from instance.email_preface
     copies, headers = billing_copies()
     email = EmailMultiAlternatives(instance.bill_subject(), instance.render_as_text(),
                                    settings.BILLING_FROM_EMAIL, to, copies, attachments=attachments,
@@ -86,6 +89,7 @@ def preapprove_email_sender(sender, instance=None, user=None, **kwargs):
         'membership': instance,
         'membership_type': MEMBER_TYPES_DICT[instance.type],
         'services': Service.objects.filter(owner=instance),
+        'einvoice_instructions': instance.can_order_einvoice(),
         'user': user
         })
     sysadmin_email = EmailMessage(_('Kapsi member application %i') % instance.id,
@@ -95,6 +99,13 @@ def preapprove_email_sender(sender, instance=None, user=None, **kwargs):
                                   headers = {'Reply-To': instance.email_to()})
     connection = mail.get_connection()
     connection.send_messages([sysadmin_email])
+    if instance.can_order_einvoice():
+        # The email told how to order the e-invoice: no separate notice later
+        from .models import InvoicingDetails
+        details, created = InvoicingDetails.objects.get_or_create(membership=instance)
+        if not details.einvoice_offer_sent:
+            details.einvoice_offer_sent = datetime.now().date()
+            details.save()
     logger.info('A preapprove email sent to %s (%s) by %s' % (str(instance),
                                                                instance.billing_email(),
                                                                user))

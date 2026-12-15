@@ -60,7 +60,7 @@ def create_billingcycle(membership):
             logger.info("Bill %s not sent: billing cycle %s of %s was already paid by %s" % (
                 bill.id, repr(billing_cycle), repr(membership), repr(early_payments)))
         else:
-            bill.send_as_email()
+            bill.send()
         return billing_cycle
     except Exception as exc:
         logger.critical("%s" % traceback.format_exc())
@@ -94,7 +94,7 @@ def send_reminder(membership):
     bill = Bill(billingcycle=billing_cycle)
     bill.reminder_count = billing_cycle.bill_set.count()
     bill.save()
-    bill.send_as_email()
+    bill.send()
     return bill
 
 
