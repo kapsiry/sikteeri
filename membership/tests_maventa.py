@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 
+import hashlib
 import io
 import os
 import zipfile
@@ -9,6 +10,7 @@ from io import StringIO
 from unittest import mock
 from xml.etree import ElementTree as ET
 
+import requests
 import requests_mock
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -32,7 +34,10 @@ from django.urls import reverse
 from membership.test_utils import create_dummy_member
 
 API = 'https://maventa.test'
-MAVENTA_SETTINGS = dict(MAVENTA_ENABLED=True, MAVENTA_API_URL=API, MAVENTA_COMPANY_ID='company',
+LETTERS = 'https://letters.test'
+LETTER_ID = '3180c59a-b7b2-4a95-b490-06732f2a1947'
+MAVENTA_SETTINGS = dict(MAVENTA_ENABLED=True, MAVENTA_API_URL=API, MAVENTA_MASS_PRINT_URL=LETTERS,
+                        MAVENTA_COMPANY_ID='company',
                         MAVENTA_USER_API_KEY='user-key', MAVENTA_VENDOR_API_KEY='vendor-key',
                         MAVENTA_PAYMENT_INSTRUCTION_ID='JASENMAKSU', ENABLE_REMINDERS=True)
 SCHEMA = os.path.join(os.path.dirname(finvoice.__file__), 'schemas', 'Finvoice3.0.xsd')
@@ -41,6 +46,16 @@ SCHEMA = os.path.join(os.path.dirname(finvoice.__file__), 'schemas', 'Finvoice3.
 def mock_login(m):
     m.post(API + '/oauth2/token', json={'access_token': 'token', 'token_type': 'bearer', 'expires_in': 3600,
                                         'scope': maventa.SCOPES})
+
+
+def mock_letters(m):
+    """The printing service takes a letter and gives it an identifier."""
+    return m.post(LETTERS + '/input_json', status_code=201, text=LETTER_ID)
+
+
+def letter_status(status, letter_status='sent', delivery_method='print'):
+    return {'status': status, 'letters': [{'filename': 'bill_1.pdf', 'status': letter_status,
+                                           'delivery_method': delivery_method}]}
 
 
 def approved_member(type='P'):
@@ -210,19 +225,19 @@ class FinvoiceTest(TestCase):
         self.assertRaises(finvoice.FinvoiceError, finvoice.bill_to_finvoice, first_bill(member),
                           finvoice.BUSINESS)
 
-    def test_printed_reminder_refers_to_the_first_bill_and_asks_for_the_rest(self):
+    def test_reminder_refers_to_the_first_bill_and_asks_for_the_rest(self):
         member = approved_member()
+        einvoice_details(member, address='FI4941452835555555', operator='NDEAFIHH')
         set_address(member, street='Testikatu 1\nc/o Naapuri')
         bill = first_bill(member)
         cycle = bill.billingcycle
         Payment.objects.create(billingcycle=cycle, amount=Decimal('10'), payment_day=datetime.now(),
                                transaction_id='t1', type='test', payer_name='Maksaja', reference_number='')
-        reminder = Bill(billingcycle=cycle, reminder_count=3, type=BILL_PAPER)
+        reminder = Bill(billingcycle=cycle, reminder_count=3)
         reminder.save()
-        xml = finvoice.bill_to_finvoice(reminder, finvoice.PRINT)
+        xml = finvoice.bill_to_finvoice(reminder, finvoice.CONSUMER)
         assert_valid_finvoice(self, xml)
         root = ET.fromstring(xml)
-        self.assertIsNone(root.find('MessageTransmissionDetails'))
         self.assertEqual(root.findtext('InvoiceDetails/InvoiceTypeCode'), 'INV08')
         self.assertEqual(root.findtext('InvoiceDetails/OriginalInvoiceNumber'), str(bill.id))
         self.assertEqual(root.findtext('InvoiceDetails/InvoicePaidAmount'), '10,00')
@@ -231,24 +246,17 @@ class FinvoiceTest(TestCase):
         streets = [e.text for e in root.findall('BuyerPartyDetails/BuyerPostalAddressDetails/BuyerStreetName')]
         self.assertEqual(streets, ['Testikatu 1', 'c/o Naapuri'])
 
-    def test_letter_needs_a_whole_address(self):
-        member = approved_member()
-        set_address(member, post_office='')
-        bill = first_bill(member)
-        self.assertRaises(finvoice.FinvoiceError, finvoice.bill_to_finvoice, bill, finvoice.PRINT)
-        set_address(member, country='Narnia')
-        self.assertRaises(finvoice.FinvoiceError, finvoice.bill_to_finvoice, bill, finvoice.PRINT)
-
     def test_message_follows_the_rules_of_the_implementation_guide(self):
         member = approved_member()
         contact = member.person
         contact.first_name, contact.last_name = 'Łukasz', 'O’Šeä–Żak €'
         contact.save()
+        einvoice_details(member, address='FI4941452835555555', operator='NDEAFIHH')
         set_address(member, street='Tie\t1 “B”')
         bill = first_bill(member)
-        reminder = Bill(billingcycle=bill.billingcycle, reminder_count=3, type=BILL_PAPER)
+        reminder = Bill(billingcycle=bill.billingcycle, reminder_count=3)
         reminder.save()
-        xml = finvoice.bill_to_finvoice(reminder, finvoice.PRINT)
+        xml = finvoice.bill_to_finvoice(reminder, finvoice.CONSUMER)
         assert_valid_finvoice(self, xml)
         lines = xml.decode('iso-8859-15').splitlines()
         # ISO-8859-15, and a reference to the style sheet
@@ -269,7 +277,7 @@ class FinvoiceTest(TestCase):
         # The fixed text of the type code, and the code list
         self.assertEqual(root.findtext('InvoiceDetails/InvoiceTypeText'), 'HUOMAUTUSLASKU')
         self.assertEqual(root.find('InvoiceDetails/InvoiceTypeCode').get('CodeListAgencyIdentifier'), 'SPY')
-        self.assertEqual(ET.fromstring(finvoice.bill_to_finvoice(bill, finvoice.PRINT))
+        self.assertEqual(ET.fromstring(finvoice.bill_to_finvoice(bill, finvoice.CONSUMER))
                          .findtext('InvoiceDetails/InvoiceTypeText'), 'LASKU')
         self.assertEqual(root.findtext('InvoiceDetails/InvoiceTypeCodeUN'), '380')
         self.assertEqual(root.findtext('InvoiceRow/RowPositionIdentifier'), '1')
@@ -590,8 +598,7 @@ class ClientTest(TestCase):
             mock_login(m)
             upload = m.post(API + '/v1/invoices', status_code=201, json={'id': 'x', 'status': 'PENDING'})
             maventa.MaventaClient().send_invoice(
-                'bill_1.zip', b'zip', 'my-uuid', disabled_routes=('einvoice', 'email'), recipient_type='consumer',
-                print_settings={'print_own_image': True, 'letter_class': 'ECONOMY'})
+                'bill_1.zip', b'zip', 'my-uuid', disabled_routes=('email', 'print'), recipient_type='consumer')
             login = m.request_history[0]
             self.assertIn('client_id=company', login.text)
             self.assertIn('vendor_api_key=vendor-key', login.text)
@@ -602,10 +609,67 @@ class ClientTest(TestCase):
             self.assertIn(('format', 'FINVOICE30'), fields)
             self.assertIn(('uuid', 'my-uuid'), fields)
             self.assertIn(('recipient_type', 'consumer'), fields)
-            self.assertEqual([value for name, value in fields if name == 'disabled_routes[]'], ['einvoice', 'email'])
-            self.assertIn(('print_settings[print_own_image]', 'true'), fields)
-            self.assertIn(('print_settings[letter_class]', 'ECONOMY'), fields)
+            self.assertEqual([value for name, value in fields if name == 'disabled_routes[]'], ['email', 'print'])
             self.assertEqual(files['file'], ('bill_1.zip', b'zip'))
+
+    RECIPIENT = {'name': 'Maija Mäkelä', 'address': 'c/o Naapuri, Testikatu 1', 'post_code': '00100',
+                 'post_office': 'HELSINKI', 'country': 'FI'}
+
+    def test_letter_goes_with_the_keys_as_they_are_and_the_hash_of_the_file(self):
+        with requests_mock.Mocker() as m:
+            upload = mock_letters(m)
+            letter_id = maventa.MaventaClient().send_letter('bill_1.pdf', b'%PDF-1.3', self.RECIPIENT, 'economy')
+            self.assertEqual(letter_id, LETTER_ID)
+            # No token is fetched for the printing service
+            self.assertEqual(len(m.request_history), 1)
+            request = upload.last_request
+            self.assertEqual(request.headers['Authorization'], 'Bearer user-key')
+            self.assertEqual(request.headers['X-Client-Id'], 'company')
+            fields, files = form_fields(request)
+            self.assertEqual(files['pdf'], ('bill_1.pdf', b'%PDF-1.3'))
+            self.assertIn(('hash', hashlib.sha1(b'%PDF-1.3').hexdigest()), fields)
+            self.assertIn(('sw_api_key', 'vendor-key'), fields)
+            self.assertIn(('version', 'Sikteeri'), fields)
+            for key, value in self.RECIPIENT.items():
+                self.assertIn(('recipient[%s]' % key, value), fields)
+            self.assertIn(('letter_class', 'economy'), fields)
+            self.assertIn(('color_print', 'false'), fields)
+            self.assertIn(('prevent_digital_post', 'true'), fields)
+            self.assertFalse([name for name, value in fields if name.startswith('sender[')])
+
+    def test_printing_service_answers_in_plain_text(self):
+        client = maventa.MaventaClient()
+        with requests_mock.Mocker() as m:
+            m.post(LETTERS + '/input_json', status_code=409, text='Duplicate file')
+            with self.assertRaises(maventa.MaventaError) as raised:
+                client.send_letter('bill_1.pdf', b'%PDF-1.3', self.RECIPIENT, 'economy')
+            self.assertEqual(raised.exception.status_code, 409)
+            self.assertIn('Duplicate file', str(raised.exception))
+            self.assertNotIn('key', str(raised.exception))
+            # A page of HTML from something in between is not a message
+            m.post(LETTERS + '/input_json', status_code=502, text='<html><body>Bad Gateway</body></html>')
+            with self.assertRaises(maventa.MaventaError) as raised:
+                client.send_letter('bill_1.pdf', b'%PDF-1.3', self.RECIPIENT, 'economy')
+            self.assertEqual(str(raised.exception), 'Printing service: HTTP 502')
+
+    def test_no_answer_is_told_apart_from_a_refusal(self):
+        with requests_mock.Mocker() as m:
+            m.post(LETTERS + '/input_json', exc=requests.exceptions.ReadTimeout)
+            self.assertRaises(maventa.NoAnswer, maventa.MaventaClient().send_letter,
+                              'bill_1.pdf', b'%PDF-1.3', self.RECIPIENT, 'economy')
+
+    def test_letter_status_and_login(self):
+        client = maventa.MaventaClient()
+        with requests_mock.Mocker() as m:
+            m.get(LETTERS + '/file_status/%s/details' % LETTER_ID, json=letter_status('DONE', 'delivered'))
+            self.assertEqual(client.letter_status(LETTER_ID)['status'], 'DONE')
+            # Good keys: the answer is that there is no such letter
+            m.get(LETTERS + '/file_status/' + maventa.NO_LETTER, status_code=404, text='File not found')
+            client.letter_login()
+            m.get(LETTERS + '/file_status/' + maventa.NO_LETTER, status_code=401, text='Authorization Required')
+            with self.assertRaises(maventa.MaventaError) as raised:
+                client.letter_login()
+            self.assertEqual(raised.exception.status_code, 401)
 
     def test_token_is_reused_and_renewed_once_when_refused(self):
         with requests_mock.Mocker() as m:
@@ -918,9 +982,7 @@ class SendingTest(TestCase):
     def test_paper_reminder_is_printed_and_recorded(self):
         member, cycle = self.paper_reminder_member()
         with requests_mock.Mocker() as m:
-            mock_login(m)
-            upload = m.post(API + '/v1/invoices', status_code=201,
-                            json={'id': 'x', 'status': 'PENDING', 'destination': 'PRINT'})
+            upload = mock_letters(m)
             results = maventa.send_paper_reminders(dry_run=True)
             self.assertEqual(results, [(cycle, None)])
             self.assertEqual(upload.call_count, 0)
@@ -931,42 +993,231 @@ class SendingTest(TestCase):
             # Recorded as sent: a second run sends nothing
             call_command('maventa', 'paper-reminders', force=True, stdout=out)
             self.assertEqual(upload.call_count, 1)
+            # Only the PDF to the printing service: nothing goes to the
+            # invoice interface, which would print a page of its own
+            self.assertEqual(len(m.request_history), 1)
         self.assertIn('No paper reminders to send', out.getvalue())
         bill = cycle.bill_set.get(type=BILL_PAPER)
         self.assertEqual(bill.reminder_count, 3)
         delivery = BillDelivery.objects.get(bill=bill)
         self.assertEqual(delivery.route, DELIVERY_PRINT)
         self.assertEqual(delivery.status, DELIVERY_PENDING)
+        self.assertEqual(delivery.letter_id, LETTER_ID)
+        # The service has the letter: no copy of it is kept
+        self.assertFalse(delivery.letter_file)
         fields, files = form_fields(upload.last_request)
-        # Paper only: no e-invoice, no email, no digital mailbox
-        self.assertEqual([value for name, value in fields if name == 'disabled_routes[]'], ['einvoice', 'email'])
-        self.assertIn(('print_settings[print_own_image]', 'true'), fields)
-        self.assertIn(('print_settings[prevent_digital_post]', 'true'), fields)
-        self.assertIn(('print_settings[allow_digital_post]', 'false'), fields)
-        self.assertIn(('print_settings[color]', 'false'), fields)
-        self.assertIn(('print_settings[letter_class]', 'ECONOMY'), fields)
-        self.assertIn(('recipient_type', 'consumer'), fields)
+        name, content = files['pdf']
+        self.assertEqual(name, 'bill_%d.pdf' % bill.id)
+        self.assertTrue(content.startswith(b'%PDF'))
+        self.assertIn(('hash', hashlib.sha1(content).hexdigest()), fields)
+        # The address that is printed
+        self.assertIn(('recipient[name]', member.name()), fields)
+        self.assertIn(('recipient[address]', 'Testikatu 1 A 2'), fields)
+        self.assertIn(('recipient[post_code]', '00100'), fields)
+        self.assertIn(('recipient[post_office]', 'HELSINKI'), fields)
+        self.assertIn(('recipient[country]', 'FI'), fields)
+        # Paper only: no digital mailbox, and so nothing about the sender
+        self.assertIn(('prevent_digital_post', 'true'), fields)
+        self.assertFalse([name for name, value in fields if name.startswith('sender[')])
+        self.assertIn(('color_print', 'false'), fields)
+        self.assertIn(('letter_class', 'economy'), fields)
+        # Nothing about the member beyond the address
+        self.assertFalse([name for name, value in fields
+                          if name in ('recipient[email]', 'recipient[phone]', 'recipient[ssn]')])
         self.assertEqual(len(mail.outbox), 0)
-        with zipfile.ZipFile(io.BytesIO(files['file'][1])) as archive:
-            xml = archive.read('bill_%d.xml' % bill.id)
-            assert_valid_finvoice(self, xml)
-            self.assertEqual(ET.fromstring(xml).findtext('InvoiceDetails/InvoiceTypeCode'), 'INV08')
 
     def test_letter_abroad_is_priority(self):
         self.paper_reminder_member(country='Saksa')
         with requests_mock.Mocker() as m:
-            mock_login(m)
-            upload = m.post(API + '/v1/invoices', status_code=201, json={'id': 'x', 'status': 'PENDING'})
+            upload = mock_letters(m)
             maventa.send_paper_reminders()
         fields, files = form_fields(upload.last_request)
-        self.assertIn(('print_settings[letter_class]', 'PRIORITY'), fields)
+        self.assertIn(('letter_class', 'priority'), fields)
+        self.assertIn(('recipient[country]', 'DE'), fields)
+
+    def test_digital_post_can_be_allowed(self):
+        self.paper_reminder_member()
+        with self.settings(MAVENTA_PRINT_DIGITAL_POST=True, MAVENTA_PRINT_COLOR=True), \
+                requests_mock.Mocker() as m:
+            upload = mock_letters(m)
+            maventa.send_paper_reminders()
+        fields, files = form_fields(upload.last_request)
+        self.assertIn(('prevent_digital_post', 'false'), fields)
+        self.assertIn(('color_print', 'true'), fields)
+        # The sender is needed for digital post
+        self.assertIn(('sender[name]', settings.ORGANIZATION_NAME), fields)
+        self.assertIn(('sender[sender_id]', finvoice.own_einvoice_address()), fields)
+
+    def test_letter_needs_a_whole_address(self):
+        member = approved_member()
+        set_address(member, post_office='')
+        self.assertRaises(maventa.MaventaError, maventa.letter_recipient, member)
+        set_address(member, country='Narnia')
+        self.assertRaises(maventa.MaventaError, maventa.letter_recipient, member)
+        # The other lines of the name, such as c/o, belong to the address
+        set_address(member, street='c/o Naapuri\nTestikatu 1', postal_code='111 22', post_office='Stockholm',
+                    country='Ruotsi')
+        self.assertEqual(maventa.letter_recipient(member), {
+            'name': member.name(), 'address': 'c/o Naapuri, Testikatu 1', 'post_code': '111 22',
+            'post_office': 'STOCKHOLM', 'country': 'SE'})
+
+    def test_letter_without_an_answer_is_sent_again_as_the_same_file(self):
+        """The printing service knows a letter by its file alone, and a PDF
+        made again is another file: the same one has to go on a new try"""
+        member, cycle = self.paper_reminder_member()
+        with requests_mock.Mocker() as m:
+            m.post(LETTERS + '/input_json', exc=requests.exceptions.ReadTimeout)
+            delivery = maventa.send_paper_reminders()[0][1]
+            self.assertEqual(delivery.status, DELIVERY_NEW)
+            self.assertIsNone(delivery.sent)
+            self.assertIn('No connection', delivery.message)
+            with delivery.letter_file.open('rb') as stored:
+                first = stored.read()
+            # The first try got through after all: the service refuses the
+            # file it has, and that is how we know
+            upload = m.post(LETTERS + '/input_json', status_code=409, text='Duplicate file')
+            maventa.retry_unsent()
+            self.assertEqual(form_fields(upload.last_request)[1]['pdf'][1], first)
+            delivery.refresh_from_db()
+            self.assertEqual(delivery.status, DELIVERY_PENDING)
+            self.assertIsNotNone(delivery.sent)
+            self.assertFalse(delivery.letter_file)
+            # Its identifier never came, so there is nothing to ask with
+            self.assertEqual(delivery.letter_id, '')
+            self.assertIn('not followed', delivery.message)
+            asked = len(m.request_history)
+            self.assertEqual(maventa.update_statuses(), [])
+            self.assertEqual(len(m.request_history), asked)
+        self.assertEqual(cycle.bill_set.filter(type=BILL_PAPER).count(), 1)
+
+    def test_same_file_goes_again_when_the_first_try_was_lost(self):
+        member, cycle = self.paper_reminder_member()
+        with requests_mock.Mocker() as m:
+            m.post(LETTERS + '/input_json', exc=requests.exceptions.ConnectTimeout)
+            delivery = maventa.send_paper_reminders()[0][1]
+            with delivery.letter_file.open('rb') as stored:
+                first = stored.read()
+            upload = mock_letters(m)
+            maventa.retry_unsent()
+            self.assertEqual(form_fields(upload.last_request)[1]['pdf'][1], first)
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.status, DELIVERY_PENDING)
+        self.assertEqual(delivery.letter_id, LETTER_ID)
+        self.assertFalse(delivery.letter_file)
+
+    def test_refused_letter_is_made_anew_on_the_next_try(self):
+        member, cycle = self.paper_reminder_member()
+        with requests_mock.Mocker() as m:
+            m.post(LETTERS + '/input_json', status_code=500, text='Temporary server error')
+            delivery = maventa.send_paper_reminders()[0][1]
+            self.assertEqual(delivery.status, DELIVERY_NEW)
+            self.assertIn('Temporary server error', delivery.message)
+            # The service does not have it, so no file waits
+            self.assertFalse(delivery.letter_file)
+            upload = mock_letters(m)
+            maventa.retry_unsent()
+            self.assertEqual(upload.call_count, 1)
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.status, DELIVERY_PENDING)
+        self.assertEqual(delivery.letter_id, LETTER_ID)
+
+    def test_letter_is_followed_until_it_is_printed(self):
+        member, cycle = self.paper_reminder_member()
+        url = LETTERS + '/file_status/%s/details' % LETTER_ID
+        with requests_mock.Mocker() as m:
+            mock_letters(m)
+            delivery = maventa.send_paper_reminders()[0][1]
+            m.get(url, json=letter_status('PENDING'))
+            self.assertEqual(maventa.update_statuses(), [])
+            delivery.refresh_from_db()
+            self.assertEqual((delivery.status, delivery.destination), (DELIVERY_PENDING, 'PRINT'))
+            # Printed, or delivered to a digital mailbox when that is allowed
+            status = m.get(url, json=letter_status('DONE', 'delivered', 'omaposti'))
+            self.assertEqual(maventa.update_statuses(), [delivery])
+            delivery.refresh_from_db()
+            self.assertEqual((delivery.status, delivery.destination), (DELIVERY_DELIVERED, 'OMAPOSTI'))
+            # A printed letter stays printed: it is not asked about again
+            maventa.update_statuses()
+            self.assertEqual(status.call_count, 1)
+
+    def test_letter_the_service_could_not_handle_is_reported(self):
+        member, cycle = self.paper_reminder_member()
+        with requests_mock.Mocker() as m:
+            mock_login(m)
+            mock_letters(m)
+            delivery = maventa.send_paper_reminders()[0][1]
+            m.get(LETTERS + '/file_status/%s/details' % LETTER_ID, json=letter_status('ERROR', 'error'))
+            m.get(API + '/v1/fi_bank_messages/ri_messages', json=[])
+            out = StringIO()
+            call_command('maventa', 'daily', stdout=out)
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.status, DELIVERY_FAILED)
+        self.assertIsNotNone(delivery.failed)
+        self.assertIn('could not handle', delivery.message)
+        self.assertIn('NOT DELIVERED: bill %d' % delivery.bill_id, out.getvalue())
+
+    def test_no_letters_without_the_address_of_the_printing_service(self):
+        """The address has no default: letters go nowhere by a forgotten
+        setting, and nothing is recorded as a paper reminder"""
+        member, cycle = self.paper_reminder_member()
+        with requests_mock.Mocker() as m:
+            # A letter that waits for a new try
+            m.post(LETTERS + '/input_json', exc=requests.exceptions.ReadTimeout)
+            waiting = maventa.send_paper_reminders()[0][1]
+            other, other_cycle = self.paper_reminder_member()
+            sent = len(m.request_history)
+            with self.settings(MAVENTA_MASS_PRINT_URL=''):
+                self.assertFalse(maventa.letters_enabled())
+                self.assertRaises(maventa.MaventaError, maventa.send_paper_reminders)
+                out = StringIO()
+                call_command('maventa', 'paper-reminders', force=True, stdout=out)
+                self.assertIn('PAPER REMINDERS NOT SENT', out.getvalue())
+                self.assertIn('MAVENTA_MASS_PRINT_URL', out.getvalue())
+                self.assertEqual(maventa.retry_unsent(), [])
+                self.assertEqual(maventa.update_statuses(), [])
+                self.client.login(username='admin', password='dhtn')
+                response = self.client.get('/membership/bills/print_reminders/')
+                self.assertNotContains(response, 'sendletters')
+                self.client.post('/membership/bills/print_reminders/', {'sendletters': '1', 'old_payments_ok': '1'})
+            self.assertEqual(len(m.request_history), sent)
+            self.assertFalse(other_cycle.bill_set.filter(type=BILL_PAPER).exists())
+            # With the address back the waiting letter goes
+            mock_letters(m)
+            self.assertEqual(maventa.retry_unsent(), [waiting])
+        waiting.refresh_from_db()
+        self.assertEqual(waiting.letter_id, LETTER_ID)
+
+    def test_check_tells_when_letters_are_not_in_use(self):
+        with self.settings(MAVENTA_MASS_PRINT_URL=''), requests_mock.Mocker() as m:
+            mock_login(m)
+            m.get(API + '/oauth2/current', json={'company': {'name': 'Kapsi'}})
+            m.get(API + '/v1/company/authorization', json={})
+            m.get(API + '/v1/company/profiles', json=[])
+            out = StringIO()
+            call_command('maventa', 'check', stdout=out)
+        self.assertIn('Printing service: not in use', out.getvalue())
+
+    def test_check_tries_the_printing_service_too(self):
+        with requests_mock.Mocker() as m:
+            mock_login(m)
+            m.get(API + '/oauth2/current', json={'company': {'name': 'Kapsi'}})
+            m.get(API + '/v1/company/authorization', json={})
+            m.get(API + '/v1/company/profiles', json=[])
+            m.get(LETTERS + '/file_status/' + maventa.NO_LETTER, status_code=404, text='File not found')
+            out = StringIO()
+            call_command('maventa', 'check', stdout=out)
+            self.assertIn('Logged in to the printing service', out.getvalue())
+            # The keys are right but the account of the service is not opened
+            m.get(LETTERS + '/file_status/' + maventa.NO_LETTER, status_code=401, text='Authorization Required')
+            with self.assertRaises(CommandError) as raised:
+                call_command('maventa', 'check', stdout=StringIO())
+            self.assertIn('account', str(raised.exception))
 
     def test_reminder_with_a_bad_address_is_reported_and_others_go(self):
         bad, bad_cycle = self.paper_reminder_member(country='Narnia')
         good, good_cycle = self.paper_reminder_member()
         with requests_mock.Mocker() as m:
-            mock_login(m)
-            upload = m.post(API + '/v1/invoices', status_code=201, json={'id': 'x', 'status': 'PENDING'})
+            upload = mock_letters(m)
             results = dict(maventa.send_paper_reminders())
         self.assertEqual(upload.call_count, 1)
         self.assertEqual(results[bad_cycle].status, DELIVERY_NEW)
@@ -983,8 +1234,7 @@ class SendingTest(TestCase):
         set_address(member, street='c/o Asianajotoimisto Lehtonen & Kumpp.\nPohjoinen Makasiinikatu 11 B 27\nPL 12345')
         sent_member, sent_cycle = self.paper_reminder_member()
         with requests_mock.Mocker() as m:
-            mock_login(m)
-            upload = m.post(API + '/v1/invoices', status_code=201, json={'id': 'x', 'status': 'PENDING'})
+            upload = mock_letters(m)
             results = dict(maventa.send_paper_reminders())
             self.assertEqual(upload.call_count, 1)
             self.assertEqual(results[sent_cycle].status, DELIVERY_PENDING)
@@ -1011,8 +1261,7 @@ class SendingTest(TestCase):
     def test_letter_is_not_sent_with_another_print_layout(self):
         member, cycle = self.paper_reminder_member()
         with self.settings(PDF_PRINT_LAYOUT='postita'), requests_mock.Mocker() as m:
-            mock_login(m)
-            upload = m.post(API + '/v1/invoices', status_code=201, json={'id': 'x', 'status': 'PENDING'})
+            upload = mock_letters(m)
             results = dict(maventa.send_paper_reminders())
         self.assertEqual(upload.call_count, 0)
         self.assertIn('ipost-jys', results[cycle].message)
@@ -1429,7 +1678,7 @@ class PaperReminderPageTest(TestCase):
 
     def mock_letters(self, m):
         mock_login(m)
-        return m.post(API + '/v1/invoices', status_code=201, json={'id': 'x', 'status': 'PENDING'})
+        return mock_letters(m)
 
     def test_button_refuses_when_payments_are_old_unless_told_otherwise(self):
         self.payment(days_ago=10)
@@ -1968,7 +2217,7 @@ class PreapprovedMemberOrderTest(TestCase):
         self.assertEqual((details.channel, details.einvoice_address), ('I', 'FI4941452835555555'))
         # The member is told like any other
         self.assertEqual(len(mail.outbox), 1)
-        self.assertIn('e-lasku', mail.outbox[0].subject)
+        self.assertEqual(mail.outbox[0].subject, 'Test e-invoice ordered, ignore')
         mail.outbox.clear()
         # The first bill, made after the approval, goes to the online bank
         self.member.approve(self.user)
@@ -1979,6 +2228,13 @@ class PreapprovedMemberOrderTest(TestCase):
             self.assertEqual(upload.call_count, 1)
         self.assertEqual(len(mail.outbox), 0)
         self.assertEqual(BillDelivery.objects.get().bill.type, 'I')
+
+    def test_subject_of_the_message_to_the_member_is_a_setting(self):
+        self.member.preapprove(self.user)
+        mail.outbox.clear()
+        with override_settings(EINVOICE_ORDERED_SUBJECT='Yhdistyksen jäsenmaksulle on tilattu e-lasku'):
+            maventa.handle_receiver_info('early', receiver_info(self.member))
+        self.assertEqual(mail.outbox[0].subject, 'Yhdistyksen jäsenmaksulle on tilattu e-lasku')
 
     def test_name_is_compared_also_for_a_preapproved_member(self):
         self.member.preapprove(self.user)

@@ -97,6 +97,12 @@ BILLING_FROM_EMAIL = get_required('BILLING_FROM_EMAIL')
 BILLING_CC_EMAIL = config.get('BILLING_CC_EMAIL')
 BILL_SUBJECT = get_required('BILL_SUBJECT')
 REMINDER_SUBJECT = get_required('REMINDER_SUBJECT')
+# The email that reminds a member of a dissociation that waits for the end of
+# the paid period. {date} is the last day of that period.
+DISSOCIATION_REMINDER_SUBJECT = get_required('DISSOCIATION_REMINDER_SUBJECT')
+# The email that tells a member that an e-invoice was ordered for the
+# membership fee
+EINVOICE_ORDERED_SUBJECT = get_required('EINVOICE_ORDERED_SUBJECT')
 BILLING_ACCOUNTING_MAP = get_required('BILLING_ACCOUNTING_MAP')
 
 # Where the addresses are on PDF bills and reminders, to match the window
@@ -136,6 +142,13 @@ MAVENTA_CONSUMER_INTERMEDIATOR = config.get('MAVENTA_CONSUMER_INTERMEDIATOR', 'D
 # The payment reason code of the invoicer notification given to the banks.
 # Consumer e-invoices can't be sent without it.
 MAVENTA_PAYMENT_INSTRUCTION_ID = config.get('MAVENTA_PAYMENT_INSTRUCTION_ID', '')
+# Letters go through Maventa's mass printing service, which prints our own
+# PDF and nothing else. It has its own address and an account of its own,
+# opened once for the company; it uses the same company id and keys.
+# The address has no default, so that it is always chosen on purpose:
+# https://payslip-stage.maventa.com for testing, https://payslip.maventa.com
+# for production. Empty: reminders are not sent as letters.
+MAVENTA_MASS_PRINT_URL = config.get('MAVENTA_MASS_PRINT_URL', '')
 # Letters: colour is billed for every page. With digital post allowed a
 # letter may be delivered to the receiver's OmaPosti instead of on paper.
 MAVENTA_PRINT_COLOR = bool(config.get('MAVENTA_PRINT_COLOR', False))

@@ -969,7 +969,7 @@ def print_reminders(request, **kwargs):
     if request.method == 'POST':
         try:
             if 'sendletters' in request.POST:
-                if not settings.MAVENTA_ENABLED:
+                if not maventa.letters_enabled():
                     output_messages.append(_('Sending letters is not in use'))
                 elif not request.user.has_perm('membership.manage_bills'):
                     output_messages.append(_('You are not authorized to modify bills.'))
@@ -1011,7 +1011,7 @@ def print_reminders(request, **kwargs):
     return render(request, 'membership/print_reminders.html',
                   {'title': _("Print paper reminders"),
                    'output_messages': output_messages,
-                   'letters_enabled': settings.MAVENTA_ENABLED,
+                   'letters_enabled': maventa.letters_enabled(),
                    'letters_ready': len(letters_ready),
                    'letters_waiting': len(letters_waiting),
                    'letters_wait_days': settings.PAPER_REMINDER_WAIT_DAYS,

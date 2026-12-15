@@ -3,12 +3,17 @@
 """
 Sending bills through the e-invoice operator Maventa: e-invoices to
 organizations and to consumers' online banks, and reminders as letters
-through the operator's printing service.
+through the operator's mass printing service.
 
-The client follows the operator's REST API description (AutoXChange API).
+The client follows the operator's REST API description (AutoXChange API)
+and, for letters, the description of the mass printing service. Invoice
+printing is not used for letters: it adds a page of its own, and the mass
+printing service prints our PDF as it is.
 """
 
+import hashlib
 import logging
+import re
 import time
 import traceback
 from datetime import datetime, timedelta
@@ -17,12 +22,13 @@ from io import BytesIO
 import requests
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import Q
 from django.template.loader import render_to_string
 
 from membership.billing import finvoice
-from membership.billing.pdf import recipient_address_overflow
+from membership.billing.pdf import recipient_address_data, recipient_address_overflow
 from membership.billing.pdf_utils import create_reminder_pdf
 from membership.email_utils import billing_message
 
@@ -36,6 +42,16 @@ PENDING = 'PENDING'
 DELIVERED = 'DELIVERED'
 FAILED = 'FAILED'
 
+# Statuses of a letter at the printing service
+LETTER_PENDING = 'PENDING'
+LETTER_DONE = 'DONE'
+LETTER_ERROR = 'ERROR'
+# The name of the sending system, asked for with every letter
+LETTER_CLIENT_VERSION = 'Sikteeri'
+# An identifier that is no letter, for trying the login
+NO_LETTER = '00000000-0000-0000-0000-000000000000'
+LETTERS_OFF = 'Reminders are not sent as letters: MAVENTA_MASS_PRINT_URL is not set'
+
 
 class MaventaError(Exception):
     """A request to the operator failed or was refused."""
@@ -45,12 +61,18 @@ class MaventaError(Exception):
         self.status_code = status_code
 
 
+class NoAnswer(MaventaError):
+    """No answer came, so it is not known whether the request was received."""
+
+
 class MaventaClient(object):
     """The calls Sikteeri needs. A token is fetched when first needed and
     again when it is about to expire or is refused."""
 
-    def __init__(self, api_url=None, company_id=None, user_api_key=None, vendor_api_key=None, session=None):
+    def __init__(self, api_url=None, company_id=None, user_api_key=None, vendor_api_key=None, session=None,
+                 mass_print_url=None):
         self.api_url = (api_url or settings.MAVENTA_API_URL).rstrip('/')
+        self.mass_print_url = (mass_print_url or settings.MAVENTA_MASS_PRINT_URL).rstrip('/')
         self.company_id = company_id or settings.MAVENTA_COMPANY_ID
         self.user_api_key = user_api_key or settings.MAVENTA_USER_API_KEY
         self.vendor_api_key = vendor_api_key or settings.MAVENTA_VENDOR_API_KEY
@@ -89,6 +111,11 @@ class MaventaClient(object):
         try:
             data = response.json()
         except ValueError:
+            # The printing service answers in plain text. A page of HTML
+            # from something in between is not a message.
+            text = ' '.join(response.text.split())
+            if text and len(text) <= 100 and '<' not in text:
+                return 'HTTP %d: %s' % (response.status_code, text)
             return 'HTTP %d' % response.status_code
         if isinstance(data, dict):
             parts = [str(data[key]) for key in ('code', 'message', 'error', 'error_description', 'details')
@@ -123,17 +150,13 @@ class MaventaClient(object):
     def authorization(self):
         return self._request('GET', '/v1/company/authorization').json()
 
-    def settings(self, fields=None):
-        params = {'fields': ','.join(fields)} if fields else None
-        return self._request('GET', '/v1/company/settings', params=params).json()
-
     def profiles(self):
         return self._request('GET', '/v1/company/profiles').json()
 
     # Invoices
 
     def send_invoice(self, filename, content, uuid, disabled_routes=(), recipient_type=None,
-                     recipient_eia=None, recipient_operator=None, print_settings=None):
+                     recipient_eia=None, recipient_operator=None):
         """Uploads an invoice: a Finvoice file, or a ZIP of it and its PDF.
         Returns what the operator answers, with the invoice id and status."""
         fields = [('format', 'FINVOICE30'), ('uuid', str(uuid)), ('lang', 'FI')]
@@ -145,10 +168,6 @@ class MaventaClient(object):
             fields.append(('recipient_operator', recipient_operator))
         for route in disabled_routes:
             fields.append(('disabled_routes[]', route))
-        for key, value in sorted((print_settings or {}).items()):
-            if isinstance(value, bool):
-                value = 'true' if value else 'false'
-            fields.append(('print_settings[%s]' % key, value))
         content_type = 'application/zip' if filename.endswith('.zip') else 'text/xml'
         response = self._request('POST', '/v1/invoices', expected=(200, 201), data=fields,
                                  files={'file': (filename, content, content_type)})
@@ -189,6 +208,63 @@ class MaventaClient(object):
 
     def bank_error(self, message_id):
         return self._request('GET', '/v1/fi_bank_messages/error_messages/%s' % message_id).content
+
+    # Letters. The mass printing service has an address of its own and
+    # takes the user key as it is: there is no token to fetch.
+
+    def _letter_request(self, method, path, expected, **kwargs):
+        if not self.mass_print_url:
+            raise MaventaError(LETTERS_OFF)
+        if not (self.company_id and self.user_api_key and self.vendor_api_key):
+            raise MaventaError('MAVENTA_COMPANY_ID, MAVENTA_USER_API_KEY and MAVENTA_VENDOR_API_KEY '
+                               'must be set in the configuration')
+        headers = {'Authorization': 'Bearer %s' % self.user_api_key, 'X-Client-Id': self.company_id}
+        try:
+            response = self.session.request(method, self.mass_print_url + path, headers=headers,
+                                            timeout=TIMEOUT, **kwargs)
+        except requests.RequestException as error:
+            raise NoAnswer('No connection to the printing service: %s' % error.__class__.__name__)
+        if response.status_code not in expected:
+            raise MaventaError('Printing service: %s' % self._error_text(response), response.status_code)
+        return response
+
+    def send_letter(self, filename, content, recipient, letter_class, color=False, prevent_digital_post=True,
+                    sender=None):
+        """Gives a PDF to be printed and posted as it is. recipient has the
+        name, address, post_code, post_office and country (two-letter code)
+        of the address printed on the letter; sender, when given, the name
+        and sender_id (OVT code) needed for digital post.
+
+        Returns the identifier the service gives the letter, or '' when the
+        service took the letter but its answer has no identifier. The
+        service refuses a file it has received before (HTTP 409)."""
+        fields = [('hash', hashlib.sha1(content).hexdigest()),
+                  ('sw_api_key', self.vendor_api_key),
+                  ('version', LETTER_CLIENT_VERSION)]
+        for key in ('name', 'address', 'post_code', 'post_office', 'country'):
+            fields.append(('recipient[%s]' % key, recipient[key]))
+        for key in ('name', 'sender_id'):
+            if (sender or {}).get(key):
+                fields.append(('sender[%s]' % key, sender[key]))
+        fields += [('letter_class', letter_class),
+                   ('color_print', 'true' if color else 'false'),
+                   ('prevent_digital_post', 'true' if prevent_digital_post else 'false')]
+        response = self._letter_request('POST', '/input_json', expected=(200, 201), data=fields,
+                                        files={'pdf': (filename, content, 'application/pdf')})
+        letter_id = response.text.strip().strip('"')
+        return letter_id if re.fullmatch(r'[0-9A-Fa-f-]{36}', letter_id) else ''
+
+    def letter_status(self, letter_id):
+        """The status of a letter, and how it was delivered: on paper or
+        to a digital mailbox."""
+        return self._letter_request('GET', '/file_status/%s/details' % letter_id, expected=(200,)).json()
+
+    def letter_login(self):
+        """Tries the keys at the printing service by asking for a letter
+        that does not exist: with good keys the answer is that there is no
+        such letter. Raises MaventaError when the login is refused, as it
+        is until the account of the service has been opened."""
+        self._letter_request('GET', '/file_status/%s' % NO_LETTER, expected=(404,))
 
 
 # Sending
@@ -234,58 +310,156 @@ def _apply_status(delivery, invoice, client=None):
     return changed
 
 
+def letters_enabled():
+    """Reminders are sent as letters only when the address of the printing
+    service is set. It has no default: a letter costs money and reaches a
+    member, so the environment it goes to is always chosen on purpose."""
+    return bool(settings.MAVENTA_ENABLED and settings.MAVENTA_MASS_PRINT_URL)
+
+
+def letter_recipient(membership):
+    """The address of a letter as the printing service is told it beside
+    the PDF: the same lines that are printed. The service uses them to look
+    for a digital mailbox when that is allowed; the paper letter is
+    delivered by the address on the PDF."""
+    from membership.models import address_lines  # here to prevent import loop
+
+    contact = membership.billing_address_contact()
+    data = recipient_address_data(membership) if contact is not None else None
+    names = data['name'].splitlines() if data else []
+    streets = address_lines(data['address']) if data else []
+    country = finvoice.country_code(contact.country) if contact is not None else None
+    if not (names and streets and data['postal_code'].strip() and data['postal_office'].strip() and country):
+        raise MaventaError('Incomplete postal address: street, postal code, post office '
+                           'and a recognised country are needed')
+    return {
+        'name': names[0],
+        # The other name lines, such as c/o, belong to the address
+        'address': ', '.join(names[1:] + streets),
+        'post_code': data['postal_code'].strip(),
+        'post_office': data['postal_office'].strip(),
+        'country': country,
+    }
+
+
+def _upload_letter(delivery, client):
+    """Gives the reminder of a delivery to the printing service as a letter.
+
+    Safe to repeat. The service knows a letter only by its file, and a PDF
+    made again is another file. So the file is stored before it is sent and
+    kept if no answer comes: the next try sends the same file, and the
+    service refuses it if the first try got through after all."""
+    models = _models()
+    bill = delivery.bill
+    membership = bill.billingcycle.membership
+    # No cover sheet is added, so the address has to be where the window of
+    # the envelope is
+    if settings.PDF_PRINT_LAYOUT != 'ipost-jys':
+        raise MaventaError('PDF_PRINT_LAYOUT must be "ipost-jys" for letters sent through the operator')
+    skipped = _address_too_long(membership)
+    if skipped:
+        raise MaventaError(skipped)
+    recipient = letter_recipient(membership)
+
+    filename = '%s.pdf' % finvoice.file_stem(bill)
+    if delivery.letter_file and delivery.letter_file.storage.exists(delivery.letter_file.name):
+        with delivery.letter_file.open('rb') as stored:
+            content = stored.read()
+    else:
+        buffer = BytesIO()
+        create_reminder_pdf([bill.billingcycle], buffer, payments=models.Payment)
+        content = buffer.getvalue()
+        delivery.letter_file.save(filename, ContentFile(content))
+
+    digital_post = settings.MAVENTA_PRINT_DIGITAL_POST
+    sender = None
+    if digital_post:
+        sender = {'name': settings.ORGANIZATION_NAME, 'sender_id': finvoice.own_einvoice_address()}
+    note = ''
+    try:
+        letter_id = client.send_letter(
+            filename, content, recipient,
+            # Abroad only priority letters exist
+            letter_class='economy' if recipient['country'] == 'FI' else 'priority',
+            color=settings.MAVENTA_PRINT_COLOR, prevent_digital_post=not digital_post, sender=sender)
+    except NoAnswer:
+        # Received or not? The file stays for the next try.
+        raise
+    except MaventaError as error:
+        if error.status_code != 409:
+            # Refused, so the service does not have the letter: the next try
+            # makes it anew, with the address and payments of that day
+            delivery.letter_file.delete(save=True)
+            raise
+        # The service has this very file: an earlier try got through
+        letter_id = ''
+    if not letter_id:
+        note = 'Received by the printing service; its identifier is not known, so the status is not followed'
+    # What was sent is known now, and the reminder can be made again from
+    # the bill: no copy of the letter is kept
+    delivery.letter_file.delete(save=False)
+    delivery.letter_id = letter_id
+    if delivery.sent is None:
+        delivery.sent = datetime.now()
+    delivery.status = models.DELIVERY_PENDING
+    delivery.message = note
+    delivery.failed = None
+    delivery.last_checked = datetime.now()
+    delivery.save()
+
+
+def _apply_letter_status(delivery, letter):
+    """Stores what the printing service tells about a letter. Returns True
+    if the status changed."""
+    models = _models()
+    status = {LETTER_PENDING: models.DELIVERY_PENDING, LETTER_DONE: models.DELIVERY_DELIVERED,
+              LETTER_ERROR: models.DELIVERY_FAILED}.get(letter.get('status'))
+    if status is None:
+        raise MaventaError('Unknown letter status "%s"' % letter.get('status'))
+    changed = status != delivery.status
+    delivery.status = status
+    # On paper or to a digital mailbox
+    methods = [item.get('delivery_method') for item in letter.get('letters') or [] if item.get('delivery_method')]
+    delivery.destination = (methods[0] if methods else '').upper()[:64]
+    delivery.last_checked = datetime.now()
+    if status != models.DELIVERY_FAILED:
+        delivery.failed = None
+        if changed:
+            delivery.message = ''
+    else:
+        if delivery.failed is None:
+            delivery.failed = datetime.now()
+        # The service gives no reason here: it gets in touch about errors
+        delivery.message = 'The printing service could not handle the letter. It tells the reason itself.'
+    delivery.save()
+    return changed
+
+
 def _upload(delivery, client):
     """Gives the bill of a delivery to the operator. Safe to repeat: the
     operator refuses a second invoice with the same identifier, and then the
     status of the first one is read instead."""
     models = _models()
+    if delivery.route == models.DELIVERY_PRINT:
+        return _upload_letter(delivery, client)
     bill = delivery.bill
     membership = bill.billingcycle.membership
     stem = finvoice.file_stem(bill)
 
-    if delivery.route == models.DELIVERY_PRINT:
-        # No cover sheet is added, so the address has to be where the window
-        # of the operator's envelope is
-        if settings.PDF_PRINT_LAYOUT != 'ipost-jys':
-            raise MaventaError('PDF_PRINT_LAYOUT must be "ipost-jys" for letters sent through the operator')
-        skipped = _address_too_long(membership)
-        if skipped:
-            raise MaventaError(skipped)
-        xml = finvoice.bill_to_finvoice(bill, finvoice.PRINT)
-        buffer = BytesIO()
-        create_reminder_pdf([bill.billingcycle], buffer, payments=models.Payment)
-        domestic = finvoice.country_code(membership.billing_address_contact().country) == 'FI'
-        digital_post = settings.MAVENTA_PRINT_DIGITAL_POST
-        arguments = {
-            # Only the letter: no e-invoice and no email even if the
-            # operator would find an address for them
-            'disabled_routes': ('einvoice', 'email'),
-            'recipient_type': 'b2b' if membership.organization else 'consumer',
-            'print_settings': {
-                'print_own_image': True,
-                'color': settings.MAVENTA_PRINT_COLOR,
-                # Abroad only priority letters exist
-                'letter_class': 'ECONOMY' if domestic else 'PRIORITY',
-                'prevent_digital_post': not digital_post,
-                'allow_digital_post': digital_post,
-            },
-        }
-        filename, content = finvoice.package(stem, xml, buffer.getvalue())
-    else:
-        consumer = membership.organization is None
-        details = models.InvoicingDetails.objects.filter(membership=membership).first()
-        if details is None:
-            raise finvoice.FinvoiceError('Member %d has no invoicing details' % membership.id)
-        xml = finvoice.bill_to_finvoice(bill, finvoice.CONSUMER if consumer else finvoice.BUSINESS)
-        arguments = {
-            # If the e-invoice can't be delivered we want to know and decide
-            # ourselves: the operator must not email or print the bill
-            'disabled_routes': ('email', 'print'),
-            'recipient_type': 'consumer' if consumer else 'b2b',
-            'recipient_eia': details.einvoice_address,
-            'recipient_operator': details.einvoice_operator,
-        }
-        filename, content = finvoice.package(stem, xml, bill.generate_pdf())
+    consumer = membership.organization is None
+    details = models.InvoicingDetails.objects.filter(membership=membership).first()
+    if details is None:
+        raise finvoice.FinvoiceError('Member %d has no invoicing details' % membership.id)
+    xml = finvoice.bill_to_finvoice(bill, finvoice.CONSUMER if consumer else finvoice.BUSINESS)
+    arguments = {
+        # If the e-invoice can't be delivered we want to know and decide
+        # ourselves: the operator must not email or print the bill
+        'disabled_routes': ('email', 'print'),
+        'recipient_type': 'consumer' if consumer else 'b2b',
+        'recipient_eia': details.einvoice_address,
+        'recipient_operator': details.einvoice_operator,
+    }
+    filename, content = finvoice.package(stem, xml, bill.generate_pdf())
 
     try:
         invoice = client.send_invoice(filename, content, delivery.uuid, **arguments)
@@ -378,6 +552,9 @@ def send_paper_reminders(client=None, memberid=None, dry_run=False):
     member comes to the list of unpaid paper reminders like the others, and
     the delivery tells why there was no letter."""
     models = _models()
+    if not letters_enabled():
+        # Before anything is recorded as a paper reminder
+        raise MaventaError(LETTERS_OFF)
     client = client or MaventaClient()
     results = []
     for cycle in paper_reminders_due(memberid)[0]:
@@ -406,7 +583,11 @@ def retry_unsent(client=None):
     the deliveries tried."""
     models = _models()
     client = client or MaventaClient()
-    deliveries = list(models.BillDelivery.objects.filter(status=models.DELIVERY_NEW, sent__isnull=True))
+    deliveries = models.BillDelivery.objects.filter(status=models.DELIVERY_NEW, sent__isnull=True)
+    if not letters_enabled():
+        # Letters wait until sending them is in use again
+        deliveries = deliveries.exclude(route=models.DELIVERY_PRINT)
+    deliveries = list(deliveries)
     for delivery in deliveries:
         bill = delivery.bill
         closed = None
@@ -439,13 +620,20 @@ def update_statuses(client=None):
     models = _models()
     client = client or MaventaClient()
     recent = datetime.now() - timedelta(days=settings.MAVENTA_STATUS_CHECK_DAYS)
+    # A letter that has been printed stays printed
     deliveries = models.BillDelivery.objects.filter(sent__isnull=False).filter(
         Q(status=models.DELIVERY_PENDING) |
-        Q(status=models.DELIVERY_DELIVERED, sent__gte=recent))
+        Q(status=models.DELIVERY_DELIVERED, sent__gte=recent, route=models.DELIVERY_EINVOICE))
+    if not letters_enabled():
+        deliveries = deliveries.exclude(route=models.DELIVERY_PRINT)
     changed = []
     for delivery in deliveries:
         try:
-            if _apply_status(delivery, client.invoice(delivery.uuid), client):
+            if delivery.route == models.DELIVERY_PRINT:
+                # Without the identifier there is nothing to ask with
+                if delivery.letter_id and _apply_letter_status(delivery, client.letter_status(delivery.letter_id)):
+                    changed.append(delivery)
+            elif _apply_status(delivery, client.invoice(delivery.uuid), client):
                 changed.append(delivery)
         except MaventaError as error:
             logger.error('Status of delivery %s not read: %s' % (delivery.uuid, error))
@@ -654,7 +842,7 @@ def handle_receiver_info(message_id, content):
         notification.save()
 
     if notification.state == models.NOTIFICATION_MATCHED:
-        _notify_member(membership, 'membership/einvoice_ordered_mail.txt', ORDERED_SUBJECT)
+        _notify_member(membership, 'membership/einvoice_ordered_mail.txt', settings.EINVOICE_ORDERED_SUBJECT)
     return notification
 
 
@@ -682,9 +870,6 @@ def accept_notification(notification, save=True, event=None):
         notification.save()
 
 
-ORDERED_SUBJECT = 'Kapsin jäsenmaksulle on tilattu e-lasku'
-
-
 def approve_notification(notification, user, comment):
     """An administrator takes a waiting notification into use although the
     name did not match, for example when a parent pays. The reason has to
@@ -710,7 +895,8 @@ def approve_notification(notification, user, comment):
         notification.refresh_from_db()
         raise ValueError('The details of this notification can not be taken into use: %s'
                          % ' '.join(error.messages))
-    _notify_member(notification.membership, 'membership/einvoice_ordered_mail.txt', ORDERED_SUBJECT)
+    _notify_member(notification.membership, 'membership/einvoice_ordered_mail.txt',
+                   settings.EINVOICE_ORDERED_SUBJECT)
 
 
 def dismiss_notification(notification, user, comment=''):

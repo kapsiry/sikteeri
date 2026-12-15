@@ -26,7 +26,6 @@ FINVOICE_VERSION = '3.0'
 # What a message is made for. The content differs a little for each.
 BUSINESS = 'business'      # e-invoice to an organization, from operator to operator
 CONSUMER = 'consumer'      # e-invoice to a person's online bank
-PRINT = 'print'            # letter through the printing service
 
 TYPE_INVOICE = ('INV01', 'LASKU')
 # The texts of the type codes are fixed in section 10.5 of the guide
@@ -62,7 +61,7 @@ COUNTRY_CODES = {
 
 class FinvoiceError(Exception):
     """The bill can't be made into a valid message, for example because the
-    postal address is incomplete."""
+    e-invoice address is missing."""
 
 
 def country_code(name):
@@ -163,10 +162,10 @@ class _Builder(object):
         return self.add(tag, _date(value), Format='CCYYMMDD')
 
 
-def _postal_address(parent, prefix, contact, required):
+def _postal_address(parent, prefix, contact):
     """Adds <prefix>PostalAddressDetails from a contact. Street, post code
     and town are all mandatory in the schema, so an incomplete address is
-    left out, or refused when the message can't do without."""
+    left out."""
     from membership.models import address_lines  # here to prevent import loop
 
     streets = [_text(line, 35) for line in address_lines(contact.street_address)][:3]
@@ -175,9 +174,6 @@ def _postal_address(parent, prefix, contact, required):
     post_code = _text(contact.postal_code, 35)
     code = country_code(contact.country)
     if not (streets and len(town) >= 2 and len(post_code) >= 2 and code):
-        if required:
-            raise FinvoiceError('Incomplete postal address: street, postal code, post office '
-                                'and a recognised country are needed')
         return
     details = parent.add('%sPostalAddressDetails' % prefix)
     for street in streets:
@@ -190,11 +186,10 @@ def _postal_address(parent, prefix, contact, required):
 def bill_to_finvoice(bill, purpose, now=None):
     """The Finvoice 3.0 message of a bill, as bytes.
 
-    purpose is BUSINESS, CONSUMER or PRINT. A reminder (a bill with a
+    purpose is BUSINESS or CONSUMER. A reminder (a bill with a
     reminder count) becomes a reminder invoice that refers to the first bill
     of the billing cycle and asks for what is still unpaid.
     """
-    from membership.billing.pdf import recipient_name_lines  # here to prevent import loop
     from membership.models import InvoicingDetails
 
     now = now or datetime.now()
@@ -233,32 +228,31 @@ def bill_to_finvoice(bill, purpose, now=None):
     })
     doc = _Builder(root)
 
-    if purpose in (BUSINESS, CONSUMER):
-        if details is None or not (details.einvoice_address and details.einvoice_operator):
-            raise FinvoiceError('The member has no e-invoice address and operator')
-        transmission = doc.add('MessageTransmissionDetails')
-        standard = purpose == BUSINESS and settings.FINVOICE_EN16931
+    if details is None or not (details.einvoice_address and details.einvoice_operator):
+        raise FinvoiceError('The member has no e-invoice address and operator')
+    transmission = doc.add('MessageTransmissionDetails')
+    standard = purpose == BUSINESS and settings.FINVOICE_EN16931
 
-        def scheme(address):
-            # The European standard wants the scheme of an electronic
-            # address named (data list, BT-34 and BT-49). Only the Finnish
-            # OVT code is recognised here.
-            return {'SchemeID': '0037'} if standard and address.startswith('0037') else {}
+    def scheme(address):
+        # The European standard wants the scheme of an electronic
+        # address named (data list, BT-34 and BT-49). Only the Finnish
+        # OVT code is recognised here.
+        return {'SchemeID': '0037'} if standard and address.startswith('0037') else {}
 
-        sender = transmission.add('MessageSenderDetails')
-        sender.add('FromIdentifier', own_einvoice_address(), **scheme(own_einvoice_address()))
-        # A consumer e-invoice has to come from the address and intermediator
-        # the invoicer notification names (notification service guide, 6.5)
-        sender.add('FromIntermediator', settings.MAVENTA_CONSUMER_INTERMEDIATOR if purpose == CONSUMER
-                   else settings.MAVENTA_OPERATOR_ID)
-        receiver = transmission.add('MessageReceiverDetails')
-        receiver.add('ToIdentifier', details.einvoice_address, **scheme(details.einvoice_address))
-        receiver.add('ToIntermediator', details.einvoice_operator)
-        message = transmission.add('MessageDetails')
-        message.add('MessageIdentifier', 'sikteeri-%d-%s' % (bill.id, now.strftime('%Y%m%d%H%M%S')))
-        message.add('MessageTimeStamp', now.strftime('%Y-%m-%dT%H:%M:%S'))
-        if purpose == BUSINESS and settings.FINVOICE_EN16931:
-            message.add('SpecificationIdentifier', 'EN16931')
+    sender = transmission.add('MessageSenderDetails')
+    sender.add('FromIdentifier', own_einvoice_address(), **scheme(own_einvoice_address()))
+    # A consumer e-invoice has to come from the address and intermediator
+    # the invoicer notification names (notification service guide, 6.5)
+    sender.add('FromIntermediator', settings.MAVENTA_CONSUMER_INTERMEDIATOR if purpose == CONSUMER
+               else settings.MAVENTA_OPERATOR_ID)
+    receiver = transmission.add('MessageReceiverDetails')
+    receiver.add('ToIdentifier', details.einvoice_address, **scheme(details.einvoice_address))
+    receiver.add('ToIntermediator', details.einvoice_operator)
+    message = transmission.add('MessageDetails')
+    message.add('MessageIdentifier', 'sikteeri-%d-%s' % (bill.id, now.strftime('%Y%m%d%H%M%S')))
+    message.add('MessageTimeStamp', now.strftime('%Y-%m-%dT%H:%M:%S'))
+    if purpose == BUSINESS and settings.FINVOICE_EN16931:
+        message.add('SpecificationIdentifier', 'EN16931')
 
     seller = doc.add('SellerPartyDetails')
     seller.add('SellerPartyIdentifier', settings.BUSINESS_ID)
@@ -279,15 +273,13 @@ def bill_to_finvoice(bill, purpose, now=None):
     buyer = doc.add('BuyerPartyDetails')
     if purpose == BUSINESS:
         buyer.add_if('BuyerPartyIdentifier', _text(membership.organization_registration_number, 35))
-    # On a letter the name lines are those of the address; an e-invoice is
-    # addressed with the e-invoice address and names only the member
-    names = recipient_name_lines(membership) if purpose == PRINT else [membership.name()]
-    names = [name for name in (_text(name, 70) for name in names) if len(name) >= 2]
-    if not names:
+    # An e-invoice is addressed with the e-invoice address and names only
+    # the member
+    name = _text(membership.name(), 70)
+    if len(name) < 2:
         raise FinvoiceError('The member has no name')
-    for name in names:
-        buyer.add('BuyerOrganisationName', name)
-    _postal_address(buyer, 'Buyer', membership.billing_address_contact(), required=(purpose == PRINT))
+    buyer.add('BuyerOrganisationName', name)
+    _postal_address(buyer, 'Buyer', membership.billing_address_contact())
     if purpose == BUSINESS and details is not None:
         doc.add_if('BuyerContactPersonName', _text(details.contact_person, 70))
 

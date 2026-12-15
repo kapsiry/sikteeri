@@ -1579,6 +1579,9 @@ msgstr "Ei toimitettu, korvattu sähköpostilaskulla"
 msgid "Identifier"
 msgstr "Tunniste"
 
+msgid "Identifier at the printing service"
+msgstr "Tunniste tulostuspalvelussa"
+
 msgid "Route"
 msgstr "Reitti"
 

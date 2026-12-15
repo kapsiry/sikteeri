@@ -47,10 +47,22 @@ class Command(BaseCommand):
         self.stdout.write('Logged in. Company: %s' % (company.get('name') or company.get('id') or '?'))
         self.stdout.write('Scopes granted: %s' % client.granted_scopes)
         self.stdout.write('Authorization: %s' % client.authorization())
-        self.stdout.write('Print settings: %s' % client.settings(['send_invoice_print']))
         networks = ['%s: %s' % (profile.get('network'), profile.get('status') or profile.get('state'))
                     for profile in client.profiles()]
         self.stdout.write('Networks: %s' % (', '.join(networks) or 'none'))
+        # Letters go to another service with an account of its own
+        if not maventa.letters_enabled():
+            self.stdout.write('Printing service: not in use. %s' % maventa.LETTERS_OFF)
+            return
+        self.stdout.write('Printing service: %s' % client.mass_print_url)
+        try:
+            client.letter_login()
+            self.stdout.write('Logged in to the printing service.')
+        except maventa.MaventaError as error:
+            if error.status_code != 401:
+                raise
+            raise CommandError('The printing service refuses the login. Its account is opened once for the '
+                               'company, see the mass printing instructions of Maventa. (%s)' % error)
 
     def handle_daily(self, client, options):
         # Each step by itself: when the operator can not be reached for one
@@ -129,6 +141,9 @@ class Command(BaseCommand):
             self.stdout.write('Reception notifications waiting for a person: %d' % waiting.count())
 
     def handle_paper_reminders(self, client, options):
+        if not maventa.letters_enabled():
+            self.stdout.write('PAPER REMINDERS NOT SENT: %s' % maventa.LETTERS_OFF)
+            return
         fresh, latest = maventa.payments_are_fresh()
         if not fresh and not options['dry_run'] and not options['force']:
             # Somebody who has paid must not get a letter
